@@ -35,9 +35,14 @@ const appName = (slug: string) => slug.charAt(0).toUpperCase() + slug.slice(1);
 export async function buildConnectorTools(bot: Bot, clientId: string): Promise<ConnectorToolset> {
   const composioSlugs = bot.connections.filter((c) => c.startsWith("composio:")).map((c) => c.slice("composio:".length));
   const mcpIds = bot.connections.filter((c) => c.startsWith("mcp:")).map((c) => c.slice("mcp:".length));
+  const nativeSlugs = bot.connections.filter((c) => c.startsWith("native:")).map((c) => c.slice("native:".length));
   const tools: ToolsInput = {};
   const capabilities: string[] = [];
   let close = async () => {};
+
+  if (nativeSlugs.length) {
+    capabilities.push(`Native integrations enabled for this bot: ${nativeSlugs.join(", ")}.`);
+  }
 
   if (composioSlugs.length && keys.composio()) {
     try {

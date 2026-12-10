@@ -1,6 +1,21 @@
-// Client state: one reducer folds the bootstrap payload, transcript loads and
-// the live SSE events into what the UI renders.
-import type { AppStatus, Bot, ChatMessage, ConversationId, ConversationSummary, ModelOption, Room, ServerEvent } from "@/lib/shared/types";
+// Client state reducer: folds bootstrap payload, transcripts, and live SSE events.
+import type {
+  AppStatus,
+  ApprovalRequest,
+  AuditLogEntry,
+  Bot,
+  ChatMessage,
+  ConversationId,
+  ConversationSummary,
+  ModelOption,
+  Room,
+  ScheduleRun,
+  ScheduledWorkflow,
+  ServerEvent,
+  SkillDefinition,
+  TaskRoutingConfig,
+  WorkflowRun,
+} from "@/lib/shared/types";
 import { messagePreview } from "./format";
 
 export interface AppState {
@@ -9,17 +24,19 @@ export interface AppState {
   bots: Bot[];
   rooms: Room[];
   models: ModelOption[];
+  skills: SkillDefinition[];
+  runs: WorkflowRun[];
+  approvals: ApprovalRequest[];
+  auditLogs: AuditLogEntry[];
+  schedules: ScheduledWorkflow[];
+  scheduleRuns: ScheduleRun[];
+  routing: TaskRoutingConfig | null;
   summaries: Record<ConversationId, ConversationSummary>;
-  /** Transcripts loaded so far, keyed by conversation. */
   transcripts: Record<ConversationId, ChatMessage[]>;
   active: ConversationId | null;
-  /** Bumped when a bot's MEMORY.md changes, so an open memory editor can refresh. */
   memoryVersion: Record<string, number>;
-  /** Finished bot replies already counted toward unread badges. */
   counted: Record<string, true>;
-  /** botId → Browserbase live view of that bot's open browser. */
   liveViews: Record<string, string>;
-  /** Bumped when apps or MCP servers change, so views refetch them. */
   connectionsVersion: number;
 }
 
@@ -29,6 +46,13 @@ export const initialState: AppState = {
   bots: [],
   rooms: [],
   models: [],
+  skills: [],
+  runs: [],
+  approvals: [],
+  auditLogs: [],
+  schedules: [],
+  scheduleRuns: [],
+  routing: null,
   summaries: {},
   transcripts: {},
   active: null,
@@ -47,18 +71,38 @@ export type Action =
       models: ModelOption[];
       conversations: ConversationSummary[];
       liveViews: Record<string, string>;
+      skills?: SkillDefinition[];
+      runs?: WorkflowRun[];
+      approvals?: ApprovalRequest[];
+      auditLogs?: AuditLogEntry[];
+      schedules?: ScheduledWorkflow[];
+      scheduleRuns?: ScheduleRun[];
+      routing?: TaskRoutingConfig;
     }
   | { type: "open"; id: ConversationId | null }
   | { type: "models"; models: ModelOption[] }
+  | { type: "skills"; skills: SkillDefinition[] }
+  | { type: "runs"; runs: WorkflowRun[] }
+  | { type: "approvals"; requests: ApprovalRequest[]; auditLogs: AuditLogEntry[] }
+  | { type: "schedules"; schedules: ScheduledWorkflow[]; runs: ScheduleRun[] }
+  | { type: "settings"; status: AppStatus; routing: TaskRoutingConfig; models: ModelOption[]; bots?: Bot[] }
   | { type: "transcript"; id: ConversationId; messages: ChatMessage[]; running: string[] }
   | { type: "cleared"; id: ConversationId }
   | { type: "event"; event: ServerEvent };
 
-function upsert(list: ChatMessage[], message: ChatMessage): ChatMessage[] {
+function upsertMessage(list: ChatMessage[], message: ChatMessage): ChatMessage[] {
   const i = list.findIndex((m) => m.id === message.id);
   if (i === -1) return [...list, message].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const next = list.slice();
   next[i] = message;
+  return next;
+}
+
+function upsertById<T extends { id: string }>(list: T[], item: T): T[] {
+  const i = list.findIndex((x) => x.id === item.id);
+  if (i === -1) return [item, ...list];
+  const next = list.slice();
+  next[i] = item;
   return next;
 }
 
@@ -89,12 +133,29 @@ export function reducer(state: AppState, action: Action): AppState {
         bots: action.bots,
         rooms: action.rooms,
         models: action.models,
+        skills: action.skills ?? state.skills,
+        runs: action.runs ?? state.runs,
+        approvals: action.approvals ?? state.approvals,
+        auditLogs: action.auditLogs ?? state.auditLogs,
+        schedules: action.schedules ?? state.schedules,
+        scheduleRuns: action.scheduleRuns ?? state.scheduleRuns,
+        routing: action.routing ?? state.routing,
         summaries,
         liveViews: action.liveViews,
       };
     }
     case "models":
       return { ...state, models: action.models };
+    case "skills":
+      return { ...state, skills: action.skills };
+    case "runs":
+      return { ...state, runs: action.runs };
+    case "approvals":
+      return { ...state, approvals: action.requests, auditLogs: action.auditLogs };
+    case "schedules":
+      return { ...state, schedules: action.schedules, scheduleRuns: action.runs };
+    case "settings":
+      return { ...state, status: action.status, routing: action.routing, models: action.models, bots: action.bots ?? state.bots };
     case "open": {
       if (!action.id) return { ...state, active: null };
       const prev = state.summaries[action.id];
@@ -133,7 +194,7 @@ function applyEvent(state: AppState, event: ServerEvent): AppState {
       const isNewReply = message.role === "bot" && message.status !== "streaming" && !state.counted[message.id];
       return {
         ...state,
-        transcripts: list ? { ...state.transcripts, [message.conversationId]: upsert(list, message) } : state.transcripts,
+        transcripts: list ? { ...state.transcripts, [message.conversationId]: upsertMessage(list, message) } : state.transcripts,
         summaries: touchSummary(state, message, isNewReply),
         counted: isNewReply ? { ...state.counted, [message.id]: true } : state.counted,
       };
@@ -166,9 +227,16 @@ function applyEvent(state: AppState, event: ServerEvent): AppState {
     }
     case "connections-changed":
       return { ...state, connectionsVersion: state.connectionsVersion + 1 };
+    case "run-updated":
+      return { ...state, runs: upsertById(state.runs, event.run) };
+    case "approval-updated":
+      return { ...state, approvals: upsertById(state.approvals, event.approval) };
+    case "schedule-updated":
+      return { ...state, schedules: upsertById(state.schedules, event.schedule) };
+    case "audit-logged":
+      return { ...state, auditLogs: [event.entry, ...state.auditLogs].slice(0, 150) };
     case "bots-changed":
     case "rooms-changed":
-      // The provider refetches the bootstrap payload for these.
       return state;
   }
 }

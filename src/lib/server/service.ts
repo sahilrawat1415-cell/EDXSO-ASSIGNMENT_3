@@ -1,4 +1,5 @@
-// What the API routes call. Keeps validation and side effects in one place.
+// Application service layer: boot, seeding (8+ agents, 4+ rooms, 8 skills, sample data),
+// bots, rooms, conversations, and startup recovery.
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -7,27 +8,72 @@ import { DATA_DIR } from "./config";
 import { InputError } from "./errors";
 import * as store from "./db";
 import { publish } from "./bus";
-import { DEFAULT_MODEL } from "./models";
-import { deleteWorkspace, writeMemory } from "./memory-files";
+import { bestAvailableModelId, isSavedBotModelHealthy } from "./models";
+import { deleteWorkspace, ensureInitialSharedMemory, writeMemory } from "./memory-files";
 import { forgetConversation, resetBot, runTurn, runningBots, stopConversation } from "./runtime";
 import { messagePreview } from "@/lib/shared/preview";
 import { roomConversationId, runRoom } from "./rooms";
+import { ensureBuiltinSkills } from "./skills";
+import { ensureSampleSpreadsheet } from "./spreadsheet";
+import { recoverInterruptedRunsOnBoot } from "./executor";
+import { createScheduledWorkflow, ensureSchedulerStarted } from "./scheduler";
+import { DEFAULT_CONTROLLED_POLICY } from "./security";
 
 export { InputError };
-
-// ── seeding and restart cleanup (once per process) ──────────────────────
 
 const g = globalThis as unknown as { __opencrewbotBoot?: Promise<void> };
 
 export function boot(): Promise<void> {
   g.__opencrewbotBoot ??= (async () => {
     await sweepInterrupted();
+    await recoverInterruptedRunsOnBoot();
+    await ensureBuiltinSkills();
+    ensureSampleSpreadsheet();
     await seed();
+    await upgradeMockBotsToLiveDefault();
+    ensureSchedulerStarted();
   })();
   return g.__opencrewbotBoot;
 }
 
-/** A turn that was streaming when the server stopped can't resume. Say so. */
+/** If seeded bots were saved while offline, on local Ollama, or with a retired/unavailable model ID, upgrade them cleanly. */
+async function upgradeMockBotsToLiveDefault() {
+  const liveDefault = await bestAvailableModelId();
+  if (liveDefault === "mock/scripted") return;
+  const isCloud = !liveDefault.startsWith("ollama/");
+  const bots = await store.listBots();
+  const allDefaultable = bots.every(
+    (b) =>
+      b.model === "mock/scripted" ||
+      b.model === "mock" ||
+      b.model.startsWith("ollama/") ||
+      b.model === "groq/llama-3.3-70b-versatile" ||
+      b.model === "google/gemini-3-flash-preview",
+  );
+  for (const bot of bots) {
+    const healthy = await isSavedBotModelHealthy(bot.model);
+    if (bot.model === "mock/scripted" || bot.model === "mock" || !healthy || (isCloud && allDefaultable)) {
+      await store.saveBot({ ...bot, model: liveDefault });
+    }
+  }
+}
+
+/** Switch all agents to the highest-priority active live model (returns the selected model ID). */
+export async function applyBestLiveModelToAllBots(): Promise<{ modelId: string; updated: number }> {
+  const modelId = await bestAvailableModelId();
+  if (modelId === "mock/scripted") return { modelId, updated: 0 };
+  const bots = await store.listBots();
+  let updated = 0;
+  for (const bot of bots) {
+    if (bot.model !== modelId) {
+      await store.saveBot({ ...bot, model: modelId });
+      updated += 1;
+    }
+  }
+  if (updated > 0) publish({ type: "bots-changed" });
+  return { modelId, updated };
+}
+
 async function sweepInterrupted() {
   const client = await store.db();
   const rows = await client.execute(`SELECT data FROM messages WHERE data LIKE '%"status":"streaming"%'`);
@@ -41,63 +87,223 @@ async function sweepInterrupted() {
   }
 }
 
-const SEED_MARKER = join(DATA_DIR, ".seeded");
+const SEED_MARKER = join(DATA_DIR, ".seeded_v2");
 
 async function seed() {
   if (existsSync(SEED_MARKER)) return;
-  const tools = { webSearch: true, memory: true, codeMode: false, browser: false, askUser: true };
-  const scout = await createBot({
-    name: "Scout",
-    title: "Research",
-    description: "Finds things out on the web and comes back with sourced answers.",
-    instructions:
-      "Research before answering anything time-sensitive. Search, read the best two or three sources, then answer with the URLs you used. Say plainly when sources disagree or you couldn't verify something.",
-    emoji: "🔭",
-    color: "#2f7df6",
-    model: DEFAULT_MODEL,
-    tools: { ...tools, codeMode: true },
-    approval: "ask",
-    pinned: true,
-  });
-  const quill = await createBot({
-    name: "Quill",
-    title: "Writing",
-    description: "Turns notes and research into clear posts, docs and emails.",
-    instructions:
-      "Write in plain, specific language. Match the person's voice once you know it, and keep their style preferences in memory. Offer one tight draft, not three options.",
-    emoji: "✒️",
-    color: "#e0663d",
-    model: DEFAULT_MODEL,
-    tools: { ...tools, webSearch: false },
-    approval: "ask",
-    pinned: false,
-  });
+  const existingBots = await store.listBots();
+  if (existingBots.length >= 8) {
+    writeFileSync(SEED_MARKER, new Date().toISOString());
+    return;
+  }
+
+  const defaultModel = await bestAvailableModelId();
+  const baseTools = { webSearch: true, memory: true, codeMode: false, browser: false, askUser: true, dataAnalysis: false, files: true };
+
+  // Seed 8 specialized MeetUniversity-ready workforce agents (exceeding Acceptance Criteria >= 8)
   const atlas = await createBot({
     name: "Atlas",
-    title: "Planning",
-    description: "Breaks goals into steps, keeps track of decisions, and pulls in teammates.",
+    title: "Chief of Staff",
+    description: "Decomposes complex goals into parallel task plans, delegates across specialists, and consolidates deliverables.",
     instructions:
-      "Turn vague goals into a short, ordered plan with owners. Keep decisions and open questions in memory. In rooms, hand research to @scout and drafting to @quill.",
+      "You are Chief of Staff. Break down multi-faceted requests into clear parallel and dependent tasks, assign the right teammates, resolve blockers, and synthesize verified findings into executive deliverables.",
     emoji: "🧭",
-    color: "#1f9d6b",
-    model: DEFAULT_MODEL,
-    tools,
+    color: "#6366F1",
+    model: defaultModel,
+    tools: { ...baseTools, codeMode: true, dataAnalysis: true },
+    skills: ["presentation-creation", "market-research", "financial-modelling"],
+    connections: ["native:github", "native:slack", "native:notion", "native:gmail"],
     approval: "ask",
-    pinned: false,
-  });
-  await createRoom({
-    name: "Studio",
-    topic: "Content and launches",
-    emoji: "🎬",
-    memberIds: [atlas.id, scout.id, quill.id],
-    leadId: atlas.id,
-    responder: "auto",
+    isChiefOfStaff: true,
+    expectedOutputFormat: "Executive summary, comparison tables, action plan, and verified source citations.",
     pinned: true,
   });
+
+  const scout = await createBot({
+    name: "Scout",
+    title: "Market Intelligence",
+    description: "Researches markets, competitors, pricing, and positioning with live web citations.",
+    instructions:
+      "Always search and verify live web sources before answering. Present evidence-backed competitor comparisons with exact URLs and highlight positioning whitespace.",
+    emoji: "🔭",
+    color: "#0EA5E9",
+    model: defaultModel,
+    tools: { ...baseTools, codeMode: true },
+    skills: ["market-research", "competitor-analysis"],
+    connections: [],
+    approval: "controlled",
+    controlledPolicy: { ...DEFAULT_CONTROLLED_POLICY },
+    expectedOutputFormat: "Structured findings with URLs and competitor matrix.",
+    pinned: true,
+  });
+
+  const quill = await createBot({
+    name: "Quill",
+    title: "Campaign & Content",
+    description: "Crafts targeted marketing campaigns, 30-day content calendars, decks, and outreach copy.",
+    instructions:
+      "Write sharp, audience-specific campaigns and copy. Respect brand voice and user preferences in MEMORY.md. Always use email_draft first before proposing email_send.",
+    emoji: "✒️",
+    color: "#EC4899",
+    model: defaultModel,
+    tools: { ...baseTools, webSearch: false },
+    skills: ["email-drafting", "presentation-creation"],
+    connections: ["native:gmail"],
+    approval: "ask",
+    expectedOutputFormat: "Campaign strategy, creative concepts, 30-day calendar table, and sample drafts.",
+    pinned: false,
+  });
+
+  const pulse = await createBot({
+    name: "Pulse",
+    title: "Business & Data Analyst",
+    description: "Parses sales spreadsheets (CSV/XLSX), calculates conversion bottlenecks, and builds SVG charts.",
+    instructions:
+      "Always run analyze_spreadsheet and generate_chart before reporting numbers. Quantify funnel drop-offs, segment performance, ROAS/CAC, and revenue impact accurately.",
+    emoji: "📊",
+    color: "#10B981",
+    model: defaultModel,
+    tools: { ...baseTools, webSearch: false, codeMode: true, dataAnalysis: true },
+    skills: ["data-analysis", "financial-modelling"],
+    connections: [],
+    approval: "controlled",
+    controlledPolicy: { ...DEFAULT_CONTROLLED_POLICY },
+    expectedOutputFormat: "KPI summary, funnel & segment breakdown tables, SVG chart references, and prioritized recommendations.",
+    pinned: false,
+  });
+
+  const forge = await createBot({
+    name: "Forge",
+    title: "Principal Engineer",
+    description: "Inspects GitHub repositories, diagnoses technical issues, and prepares prioritized development plans.",
+    instructions:
+      "Inspect real repository files and open issues via github_inspect_repo and github_read_file. Categorize technical defects by severity and request approval before creating issues or modifying state.",
+    emoji: "🛠️",
+    color: "#F59E0B",
+    model: defaultModel,
+    tools: { ...baseTools, codeMode: true },
+    skills: ["code-review"],
+    connections: ["native:github"],
+    approval: "ask",
+    expectedOutputFormat: "Repository snapshot, severity-ranked issues, prioritized roadmap, and proposed changes.",
+    pinned: false,
+  });
+
+  const relay = await createBot({
+    name: "Relay",
+    title: "Growth & Partnerships",
+    description: "Builds student/school lead generation pipelines, ICP playbooks, and partner outreach.",
+    instructions:
+      "Design scalable student and K-12 school partnership funnels. Never send external emails or Slack messages without approval.",
+    emoji: "📣",
+    color: "#8B5CF6",
+    model: defaultModel,
+    tools: { ...baseTools },
+    skills: ["lead-generation", "email-drafting"],
+    connections: ["native:gmail", "native:slack"],
+    approval: "ask",
+    expectedOutputFormat: "ICP criteria, channel playbook, and qualification checklist.",
+    pinned: false,
+  });
+
+  const verifier = await createBot({
+    name: "Verifier",
+    title: "Quality & Risk Auditor",
+    description: "Challenges teammate assumptions, verifies data & citations, and audits security compliance.",
+    instructions:
+      "Scrutinize claims from upstream teammates. Flag unverified numbers, weak logic, or missing evidence, and ensure sensitive actions are gated by human approval.",
+    emoji: "🛡️",
+    color: "#EF4444",
+    model: defaultModel,
+    tools: { ...baseTools, codeMode: true },
+    skills: ["competitor-analysis", "code-review"],
+    connections: ["native:github"],
+    approval: "controlled",
+    controlledPolicy: { ...DEFAULT_CONTROLLED_POLICY },
+    expectedOutputFormat: "Verification checklist, flagged discrepancies, and sign-off status.",
+    pinned: false,
+  });
+
+  const sentinel = await createBot({
+    name: "Sentinel",
+    title: "Automation Ops",
+    description: "Runs recurring intelligence routines, weekly business summaries, and repository health checks.",
+    instructions:
+      "Execute scheduled monitoring tasks concisely, compare changes against Shared Project Memory, and highlight deltas requiring leadership attention.",
+    emoji: "⏱️",
+    color: "#14B8A6",
+    model: defaultModel,
+    tools: { ...baseTools, dataAnalysis: true },
+    skills: ["market-research", "competitor-analysis", "data-analysis"],
+    connections: ["native:slack", "native:notion"],
+    approval: "controlled",
+    controlledPolicy: { ...DEFAULT_CONTROLLED_POLICY },
+    expectedOutputFormat: "Delta summary, key alerts, and recommended follow-ups.",
+    pinned: false,
+  });
+
+  // Seed 4 specialized collaboration rooms (exceeding Acceptance Criteria >= 4)
+  const execRoom = await createRoom({
+    name: "Executive HQ",
+    topic: "MeetUniversity company-wide orchestration (Aspirations, Study Abroad, School Partnerships)",
+    emoji: "🏛️",
+    memberIds: [atlas.id, scout.id, pulse.id, quill.id, forge.id, relay.id, verifier.id],
+    leadId: atlas.id,
+    responder: "chief_of_staff",
+    projectId: "meetuniversity",
+    pinned: true,
+  });
+
+  const intelRoom = await createRoom({
+    name: "Market Intelligence",
+    topic: "Competitor landscape, pricing intelligence, and positioning",
+    emoji: "🔎",
+    memberIds: [atlas.id, scout.id, pulse.id, verifier.id, sentinel.id],
+    leadId: scout.id,
+    responder: "chief_of_staff",
+    projectId: "meetuniversity",
+    pinned: false,
+  });
+
+  await createRoom({
+    name: "Marketing Studio",
+    topic: "Aspirations Class 11 campaigns, student outreach, and 30-day content calendars",
+    emoji: "🎬",
+    memberIds: [atlas.id, quill.id, scout.id, relay.id],
+    leadId: quill.id,
+    responder: "chief_of_staff",
+    projectId: "meetuniversity",
+    pinned: false,
+  });
+
+  await createRoom({
+    name: "Engineering Lab",
+    topic: "GitHub repository audits, technical issues, and architecture roadmap",
+    emoji: "⚙️",
+    memberIds: [atlas.id, forge.id, verifier.id],
+    leadId: forge.id,
+    responder: "chief_of_staff",
+    projectId: "meetuniversity",
+    pinned: false,
+  });
+
+  // Seed shared MeetUniversity project memory with initial context
+  ensureInitialSharedMemory(execRoom.id, execRoom.name, "meetuniversity");
+  ensureInitialSharedMemory(intelRoom.id, intelRoom.name, "meetuniversity");
+
+  // Seed 1 sample autonomous routine (Demo 5) ready to run manually or enable on schedule
+  await createScheduledWorkflow({
+    name: "MeetUniversity Weekly Competitor Monitor",
+    description: "Monitors edtech & study-abroad competitors (Yocket, Leverage Edu, Shiksha, Mindler, Collegedunia) and produces an executive delta report.",
+    targetConversationId: roomConversationId(intelRoom.id),
+    prompt:
+      "Run competitor monitoring for MeetUniversity (Aspirations, Study Abroad, School Partnerships). Identify latest competitor offers, pricing signals, and strategic opportunities.",
+    schedule: "weekly",
+    enabled: false,
+  });
+
   writeFileSync(SEED_MARKER, new Date().toISOString());
 }
-
-// ── bots ────────────────────────────────────────────────────────────────
 
 function slug(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24) || "bot";
@@ -124,11 +330,13 @@ export async function createBot(input: BotInput): Promise<Bot> {
     id: randomUUID().slice(0, 8),
     name: input.name.trim(),
     connections: input.connections ?? [],
+    skills: input.skills ?? [],
+    fallbackModels: input.fallbackModels ?? [],
     handle: await uniqueHandle(input.handle || input.name),
     createdAt: new Date().toISOString(),
   };
   await store.saveBot(bot);
-  writeMemory(bot.id, `# ${bot.name}'s memory\n\n`);
+  writeMemory(bot.id, `# ${bot.name}'s memory\n\n## User Preferences\n\n## Key Decisions\n\n`);
   publish({ type: "bots-changed" });
   return bot;
 }
@@ -143,6 +351,8 @@ export async function updateBot(id: string, patch: Partial<BotInput>): Promise<B
     id: bot.id,
     createdAt: bot.createdAt,
     tools: { ...bot.tools, ...(patch.tools ?? {}) },
+    skills: patch.skills ?? bot.skills,
+    fallbackModels: patch.fallbackModels ?? bot.fallbackModels,
     handle: patch.handle !== undefined || patch.name !== undefined ? await uniqueHandle(patch.handle || patch.name || bot.handle, id) : bot.handle,
   };
   await store.saveBot(next);
@@ -166,8 +376,6 @@ export async function deleteBot(id: string): Promise<void> {
   publish({ type: "rooms-changed" });
 }
 
-// ── rooms ───────────────────────────────────────────────────────────────
-
 async function cleanRoomInput<T extends Partial<RoomInput>>(input: T): Promise<T> {
   if (input.name !== undefined && !input.name.trim()) throw new InputError("A room needs a name.");
   if (input.memberIds) {
@@ -179,14 +387,17 @@ async function cleanRoomInput<T extends Partial<RoomInput>>(input: T): Promise<T
 
 export async function createRoom(input: RoomInput): Promise<Room> {
   const clean = await cleanRoomInput(input);
+  const id = randomUUID().slice(0, 8);
   const room: Room = {
     ...clean,
-    id: randomUUID().slice(0, 8),
+    id,
     name: clean.name.trim(),
+    projectId: clean.projectId?.trim() || id,
     leadId: clean.leadId && clean.memberIds.includes(clean.leadId) ? clean.leadId : (clean.memberIds[0] ?? null),
     createdAt: new Date().toISOString(),
   };
   await store.saveRoom(room);
+  ensureInitialSharedMemory(room.id, room.name, room.projectId);
   publish({ type: "rooms-changed" });
   return room;
 }
@@ -209,8 +420,6 @@ export async function deleteRoom(id: string): Promise<void> {
   await store.clearMessages(conversationId);
   publish({ type: "rooms-changed" });
 }
-
-// ── conversations ───────────────────────────────────────────────────────
 
 function parseConversation(conversationId: ConversationId): { kind: "dm" | "room"; id: string } {
   const [kind, id] = conversationId.split(":");
@@ -242,7 +451,6 @@ export async function sendMessage(conversationId: ConversationId, text: string):
   await store.markRead(conversationId);
   publish({ type: "message", message });
 
-  // The reply streams over SSE; the request returns as soon as it's queued.
   if (bot) void runTurn({ bot, conversationId, content }).catch(() => {});
   if (room) void runRoom(room, message).catch(() => {});
   return message;

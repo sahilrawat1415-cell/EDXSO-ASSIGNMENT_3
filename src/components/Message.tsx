@@ -2,33 +2,12 @@
 
 import clsx from "clsx";
 import { Brain, Check, ChevronRight, Code2, Globe, Loader2, MousePointerClick, NotebookPen, ShieldAlert, X } from "lucide-react";
-import { memo, useState } from "react";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { useState } from "react";
 import { api } from "@/lib/client/api";
 import { formatCost, formatTokens, timeLabel } from "@/lib/client/format";
 import type { Bot, ChatMessage, Part, Source } from "@/lib/shared/types";
 import { useApp } from "./OpenCrewBotApp";
-import { BotAvatar, Button, inputClass } from "./ui";
-
-const Markdown = memo(function Markdown({ text }: { text: string }) {
-  return (
-    <div className="prose-chat text-[15px]">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        components={{
-          a: ({ href, children }) => (
-            <a href={href} target="_blank" rel="noopener noreferrer">
-              {children}
-            </a>
-          ),
-        }}
-      >
-        {text}
-      </ReactMarkdown>
-    </div>
-  );
-});
+import { BotAvatar, Button, MarkdownView as Markdown, StatusChip, inputClass } from "./ui";
 
 type ToolPart = Extract<Part, { kind: "tool" }>;
 type QuestionPart = Extract<Part, { kind: "question" }>;
@@ -49,20 +28,20 @@ function ApprovalButtons({ message, part }: { message: ChatMessage; part: ToolPa
     try {
       await api.approve(message.conversationId, message.botId!, part.toolCallId, approve);
     } catch (error) {
-      toast(error instanceof Error ? error.message : "Couldn't send that.");
+      toast(error instanceof Error ? error.message : "Couldn't send decision.");
       setBusy(false);
     }
   };
   return (
-    <div className="flex flex-wrap items-center gap-2 border-t border-warn/20 px-3.5 py-2.5">
-      <span className="mr-auto flex items-center gap-1.5 text-[13px] font-medium text-warn">
-        <ShieldAlert size={14} /> Allow this action?
+    <div className="flex flex-wrap items-center gap-2 border-t border-warn/30 bg-warn-soft/50 px-3.5 py-2.5">
+      <span className="mr-auto flex items-center gap-1.5 text-[13px] font-medium text-[#B45309]">
+        <ShieldAlert size={14} /> Human approval required before executing
       </span>
-      <Button size="sm" variant="secondary" disabled={busy} onClick={() => decide(false)}>
-        Deny
+      <Button size="sm" variant="danger" disabled={busy} onClick={() => decide(false)}>
+        Reject
       </Button>
       <Button size="sm" variant="primary" disabled={busy} onClick={() => decide(true)}>
-        Allow once
+        Approve once
       </Button>
     </div>
   );
@@ -81,18 +60,19 @@ function ToolChip({ message, part }: { message: ChatMessage; part: ToolPart }) {
   };
 
   return (
-    <div className={clsx("overflow-hidden rounded-2xl text-[13.5px]", waiting ? "bg-warn-soft ring-1 ring-warn/30" : "bg-raised-2")}>
+    <div className={clsx("overflow-hidden rounded-[8px] border text-[13px]", waiting ? "border-warn bg-warn-soft/40" : "border-line bg-raised")}>
       <button
         type="button"
         disabled={!expandable}
         onClick={() => setOpen((o) => !o)}
         aria-expanded={expandable ? open : undefined}
-        className={clsx("flex w-full items-center gap-2 px-3.5 py-2 text-left", expandable && "cursor-pointer")}
+        className={clsx("flex w-full items-center gap-2 px-3.5 py-2 text-left", expandable && "cursor-pointer hover:bg-hover")}
       >
         <ToolIcon name={part.name} />
         <span className="shrink-0 font-medium whitespace-nowrap text-ink">{part.label}</span>
         {part.detail && <span className="min-w-0 truncate text-mute">{part.detail}</span>}
         <span className="ml-auto flex shrink-0 items-center gap-1.5">
+          {part.simulated && <StatusChip tone="amber">Simulated</StatusChip>}
           {canWatch && (
             <span
               role="button"
@@ -102,21 +82,21 @@ function ToolChip({ message, part }: { message: ChatMessage; part: ToolPart }) {
                 watch();
               }}
               onKeyDown={(e) => e.key === "Enter" && watch()}
-              className="rounded-full bg-accent-soft px-2 py-0.5 text-[12px] font-medium text-[#8db4ff]"
+              className="rounded-full bg-accent-soft px-2 py-0.5 text-[11.5px] font-medium text-accent"
             >
               Watch live
             </span>
           )}
-          {part.status === "running" && <Loader2 size={14} className="animate-spin text-mute" aria-label="Running" />}
-          {part.status === "done" && <Check size={14} className="text-ok" aria-label="Done" />}
+          {part.status === "running" && <Loader2 size={14} className="animate-spin text-accent" aria-label="Running" />}
+          {part.status === "done" && <Check size={14} className="text-[#047857]" aria-label="Done" />}
           {part.status === "error" && <X size={14} className="text-danger" aria-label="Failed" />}
-          {part.status === "denied" && <span className="text-[12px] text-faint">Skipped</span>}
+          {part.status === "denied" && <span className="text-[12px] text-danger">Rejected</span>}
           {expandable && <ChevronRight size={14} className={clsx("text-faint transition-transform", open && "rotate-90")} aria-hidden />}
         </span>
       </button>
       {open && (
-        <div className="space-y-2 border-t border-line px-3.5 py-2.5">
-          {part.preview && <p className="text-[12.5px] leading-relaxed whitespace-pre-wrap text-mute">{part.preview}</p>}
+        <div className="space-y-2 border-t border-line bg-app px-3.5 py-2.5">
+          {part.preview && <pre className="overflow-x-auto font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-mute">{part.preview}</pre>}
           {part.sources && <SourceList sources={part.sources} />}
         </div>
       )}
@@ -135,9 +115,9 @@ function SourceList({ sources }: { sources: Source[] }) {
             target="_blank"
             rel="noopener noreferrer"
             title={s.url}
-            className="inline-flex max-w-64 items-center gap-1.5 rounded-full bg-raised-2 px-2.5 py-1 text-[12.5px] text-ink transition-colors hover:bg-[#303030]"
+            className="inline-flex max-w-64 items-center gap-1.5 rounded-[4px] border border-line bg-raised px-2.5 py-1 text-[12px] text-ink transition-colors hover:border-accent hover:text-accent"
           >
-            <span className="text-faint">{i + 1}</span>
+            <span className="font-mono text-faint">{i + 1}</span>
             <span className="truncate">{s.title}</span>
           </a>
         </li>
@@ -163,18 +143,18 @@ function QuestionCard({ message, part }: { message: ChatMessage; part: QuestionP
     }
   };
   return (
-    <div className="rounded-2xl bg-accent-soft px-4 py-3.5 ring-1 ring-accent/25">
-      <p className="text-[15px] font-medium">{part.question}</p>
+    <div className="rounded-[12px] border border-accent/30 bg-active px-4 py-3.5">
+      <p className="text-[14.5px] font-medium text-ink">{part.question}</p>
       {answered ? (
-        <p className="mt-1.5 text-[13.5px] text-mute">
-          You answered <span className="text-ink">{part.answer}</span>
+        <p className="mt-1.5 text-[13px] text-mute">
+          Answered: <span className="font-medium text-ink">{part.answer}</span>
         </p>
       ) : live ? (
         <div className="mt-3 space-y-2.5">
           {part.options.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {part.options.map((o) => (
-                <Button key={o.label} size="sm" disabled={busy} title={o.description} onClick={() => send(o.label)}>
+                <Button key={o.label} size="sm" variant="secondary" disabled={busy} title={o.description} onClick={() => send(o.label)}>
                   {o.label}
                 </Button>
               ))}
@@ -192,10 +172,10 @@ function QuestionCard({ message, part }: { message: ChatMessage; part: QuestionP
               onChange={(e) => setText(e.target.value)}
               placeholder={part.options.length ? "Or type your own answer" : "Type your answer"}
               aria-label="Your answer"
-              className={clsx(inputClass, "rounded-full py-2")}
+              className={clsx(inputClass, "py-1.5")}
               disabled={busy}
             />
-            <Button type="submit" variant="primary" disabled={busy || !text.trim()}>
+            <Button type="submit" variant="primary" size="sm" disabled={busy || !text.trim()}>
               Answer
             </Button>
           </form>
@@ -209,10 +189,10 @@ function QuestionCard({ message, part }: { message: ChatMessage; part: QuestionP
 
 function Reasoning({ text, live }: { text: string; live: boolean }) {
   return (
-    <details className="group text-[13.5px] text-mute">
+    <details className="group text-[13px] text-mute">
       <summary className="flex cursor-pointer list-none items-center gap-1.5 select-none hover:text-ink">
         <Brain size={14} aria-hidden />
-        {live ? "Thinking…" : "Thought it through"}
+        {live ? "Thinking…" : "Reasoning trace"}
         <ChevronRight size={13} className="transition-transform group-open:rotate-90" aria-hidden />
       </summary>
       <p className="mt-2 border-l-2 border-line-strong pl-3 leading-relaxed whitespace-pre-wrap">{text}</p>
@@ -224,8 +204,10 @@ function routeLabel(message: ChatMessage): string | null {
   const r = message.route;
   if (!r) return null;
   switch (r.by) {
+    case "chief_of_staff":
+      return `Chief of Staff${r.runId ? ` · Run ${r.runId}` : ""}`;
     case "jev":
-      return `picked by Jev${r.confidence ? ` · ${Math.round(r.confidence * 100)}%` : ""}`;
+      return `Jev router${r.confidence ? ` · ${Math.round(r.confidence * 100)}%` : ""}`;
     case "mention":
       return "mentioned";
     case "handoff":
@@ -233,6 +215,8 @@ function routeLabel(message: ChatMessage): string | null {
     case "lead":
       return "room lead";
     case "everyone":
+      return "everyone";
+    default:
       return null;
   }
 }
@@ -242,10 +226,10 @@ export function MessageItem({ message, bot, showAuthor }: { message: ChatMessage
     const text = message.parts.map((p) => (p.kind === "text" ? p.text : "")).join("");
     return (
       <div className="group flex flex-col items-end">
-        <div className="bubble-user max-w-[min(620px,80%)] rounded-[22px] bg-accent px-4 py-2.5 text-accent-ink">
+        <div className="bubble-user max-w-[min(640px,82%)] rounded-[12px] bg-accent px-4 py-2.5 text-accent-ink">
           <Markdown text={text} />
         </div>
-        <span className="mt-1 h-4 pr-2 text-[11.5px] text-faint opacity-0 transition-opacity group-hover:opacity-100">{timeLabel(message.createdAt)}</span>
+        <span className="mt-1 h-4 pr-1 text-[11.5px] text-faint opacity-0 transition-opacity group-hover:opacity-100">{timeLabel(message.createdAt)}</span>
       </div>
     );
   }
@@ -257,7 +241,6 @@ export function MessageItem({ message, bot, showAuthor }: { message: ChatMessage
   const cost = formatCost(message.usage?.costUsd);
   const route = routeLabel(message);
 
-  // Words go in bubbles; tool steps and question cards stand on their own between them.
   type Block =
     | { kind: "bubble"; parts: { part: Extract<Part, { kind: "text" | "reasoning" }>; index: number }[] }
     | { kind: "block"; part: Part };
@@ -272,11 +255,11 @@ export function MessageItem({ message, bot, showAuthor }: { message: ChatMessage
       blocks.push({ kind: "block", part });
     }
   });
+
   const lastBlock = blocks[blocks.length - 1];
   const waitingOnYou = message.parts.some(
     (p) => (p.kind === "tool" && p.status === "awaiting-approval") || (p.kind === "question" && p.answer === undefined),
   );
-  // Dots while the model is thinking: before any output, or after a finished tool step.
   const showTyping =
     streaming &&
     !waitingOnYou &&
@@ -284,17 +267,18 @@ export function MessageItem({ message, bot, showAuthor }: { message: ChatMessage
 
   return (
     <div className="group flex flex-col items-start">
-      {showAuthor && (
-        <div className="mb-1.5 flex items-center gap-2 pl-1">
+      {(showAuthor || route || message.simulated) && (
+        <div className="mb-1.5 flex flex-wrap items-center gap-2 pl-0.5">
           {bot && <BotAvatar bot={bot} size={22} />}
-          <span className="text-[13.5px] font-medium text-ink">{bot?.name ?? "Deleted bot"}</span>
-          {route && <span className="text-[12px] text-faint">{route}</span>}
+          <span className="text-[13px] font-medium text-ink">{bot?.name ?? "Agent"}</span>
+          {route && <StatusChip tone="neutral">{route}</StatusChip>}
+          {message.simulated && <StatusChip tone="amber">Simulated Model</StatusChip>}
         </div>
       )}
-      <div className="flex w-full max-w-[min(680px,92%)] min-w-0 flex-col items-start gap-2">
+      <div className="flex w-full max-w-[min(740px,95%)] min-w-0 flex-col items-start gap-2">
         {blocks.map((block, b) =>
           block.kind === "bubble" ? (
-            <div key={b} className="w-fit max-w-full min-w-0 space-y-2.5 rounded-[22px] bg-raised px-4 py-3">
+            <div key={b} className="w-fit max-w-full min-w-0 space-y-2.5 rounded-[12px] border border-line bg-raised px-4 py-3">
               {block.parts.map(({ part, index }) =>
                 part.kind === "text" ? (
                   <Markdown key={index} text={part.text} />
@@ -304,31 +288,31 @@ export function MessageItem({ message, bot, showAuthor }: { message: ChatMessage
               )}
             </div>
           ) : block.part.kind === "tool" ? (
-            <div key={b} className="w-full max-w-[520px]">
+            <div key={b} className="w-full max-w-[580px]">
               <ToolChip message={message} part={block.part} />
             </div>
           ) : block.part.kind === "question" ? (
-            <div key={b} className="w-full max-w-[520px]">
+            <div key={b} className="w-full max-w-[580px]">
               <QuestionCard message={message} part={block.part} />
             </div>
           ) : null,
         )}
         {showTyping && (
-          <span className="flex h-11 items-center gap-1 rounded-[22px] bg-raised px-4" aria-label="Typing">
-            <span className="typing-dot h-1.5 w-1.5 rounded-full bg-mute" />
-            <span className="typing-dot h-1.5 w-1.5 rounded-full bg-mute" />
-            <span className="typing-dot h-1.5 w-1.5 rounded-full bg-mute" />
+          <span className="flex h-10 items-center gap-1 rounded-[12px] border border-line bg-raised px-4" aria-label="Working">
+            <span className="typing-dot h-1.5 w-1.5 rounded-full bg-accent" />
+            <span className="typing-dot h-1.5 w-1.5 rounded-full bg-accent" />
+            <span className="typing-dot h-1.5 w-1.5 rounded-full bg-accent" />
           </span>
         )}
-        {message.error && <p className="rounded-2xl bg-danger-soft px-4 py-2.5 text-[13.5px] text-danger">{message.error}</p>}
-        {message.status === "stopped" && !message.error && <p className="px-2 text-[13px] text-faint">Stopped.</p>}
+        {message.error && <p className="rounded-[8px] border border-danger/30 bg-danger-soft px-3.5 py-2 text-[13px] text-danger">{message.error}</p>}
+        {message.status === "stopped" && !message.error && <p className="px-1 text-[12.5px] text-faint">Stopped.</p>}
         {uniqueSources.length > 0 && !streaming && <SourceList sources={uniqueSources} />}
       </div>
-      <div className="mt-1 flex h-4 flex-wrap gap-x-2 pl-2 text-[11.5px] text-faint opacity-0 transition-opacity group-hover:opacity-100">
+      <div className="mt-1 flex h-4 flex-wrap gap-x-2 pl-1 text-[11.5px] text-faint opacity-0 transition-opacity group-hover:opacity-100">
         <span>{timeLabel(message.createdAt)}</span>
-        {message.model && !streaming && <span>{message.model === "mock" ? "mock model" : message.model.split("/").pop()}</span>}
+        {message.model && !streaming && <span className="font-mono">{message.model}</span>}
         {message.usage && (message.usage.input > 0 || message.usage.output > 0) && (
-          <span title={`${message.usage.input} in · ${message.usage.output} out`}>{formatTokens(message.usage.input + message.usage.output)} tokens</span>
+          <span>{formatTokens(message.usage.input + message.usage.output)} tokens</span>
         )}
         {cost && <span>{cost}</span>}
       </div>

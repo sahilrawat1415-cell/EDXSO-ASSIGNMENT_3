@@ -39,6 +39,13 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
         </p>
         <ul className="mt-3 divide-y divide-line rounded-2xl bg-raised">
           <KeyRow
+            name="Groq"
+            envVar="GROQ_API_KEY"
+            ok={Boolean(status?.keys.groq)}
+            what="Ultra-fast cloud inference (Llama 3.3 70B, GPT-OSS 120B, Llama 3.1 8B)."
+            href="https://console.groq.com/keys"
+          />
+          <KeyRow
             name="Nebius Token Factory"
             envVar="NEBIUS_API_KEY"
             ok={Boolean(status?.keys.nebius)}

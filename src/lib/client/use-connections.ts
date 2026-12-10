@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import type { ConnectionOption, ConnectionsState } from "@/lib/shared/types";
 
-/** Connected apps and MCP servers, refetched whenever the server says they changed. */
 export function useConnections(version: number) {
   const [data, setData] = useState<ConnectionsState | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -27,10 +26,14 @@ export function useConnections(version: number) {
 
   const reload = useCallback(() => setNonce((n) => n + 1), []);
 
-  /** What a bot can be given: connected apps, then MCP servers. */
   const options: ConnectionOption[] = data
     ? [
-        ...data.composio.apps.filter((a) => a.connected).map((a) => ({ id: `composio:${a.slug}`, name: a.name, kind: "composio" as const, logo: a.logo })),
+        ...data.nativeIntegrations
+          .filter((n) => ["github", "gmail", "slack", "notion"].includes(n.id))
+          .map((n) => ({ id: `native:${n.id}`, name: n.name, kind: "native" as const, status: n.status })),
+        ...data.composio.apps
+          .filter((a) => a.connected)
+          .map((a) => ({ id: `composio:${a.slug}`, name: a.name, kind: "composio" as const, logo: a.logo })),
         ...data.mcpServers.map((s) => ({ id: `mcp:${s.id}`, name: s.name, kind: "mcp" as const })),
       ]
     : [];

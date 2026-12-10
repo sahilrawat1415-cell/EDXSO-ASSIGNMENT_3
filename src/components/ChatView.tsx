@@ -1,101 +1,93 @@
 "use client";
 
 import clsx from "clsx";
-import { ArrowLeft, ArrowUp, AtSign, Eraser, MonitorPlay, MoreHorizontal, NotebookPen, PanelLeft, PanelRight, Plus, Square } from "lucide-react";
+import { ArrowLeft, ArrowUp, AtSign, Eraser, GitBranch, MonitorPlay, MoreHorizontal, NotebookPen, PanelRight, Play, Plus, ShieldAlert, Square } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/client/api";
 import type { Bot, ChatMessage, Room } from "@/lib/shared/types";
 import { useApp } from "./OpenCrewBotApp";
 import { MessageItem } from "./Message";
 import { Menu } from "./Sidebar";
-import { BotAvatar, IconButton, RoomAvatar } from "./ui";
+import { BotAvatar, IconButton, RoomAvatar, StatusChip } from "./ui";
 
 function useClear(conversationId: string) {
   const { dispatch, toast } = useApp();
   return async () => {
-    if (!window.confirm("Clear this chat? The bots start a fresh thread. Their MEMORY.md is kept.")) return;
+    if (!window.confirm("Clear this chat? Persistent MEMORY.md files are kept.")) return;
     try {
       await api.clear(conversationId);
       dispatch({ type: "cleared", id: conversationId });
     } catch (error) {
-      toast(error instanceof Error ? error.message : "Couldn't clear the chat.");
+      toast(error instanceof Error ? error.message : "Couldn't clear chat.");
     }
   };
 }
 
 function TopBar({ bot, room, members, running }: { bot?: Bot; room?: Room; members: Bot[]; running: string[] }) {
-  const { state, open, inspector, setInspector, sidebarOpen, setSidebarOpen } = useApp();
+  const { state, open, setView, inspector, setInspector } = useApp();
   const [menu, setMenu] = useState(false);
   const conversationId = bot ? `dm:${bot.id}` : `room:${room!.id}`;
   const clear = useClear(conversationId);
   const browserBotId = bot ? (state.liveViews[bot.id] ? bot.id : undefined) : [...running, ...members.map((m) => m.id)].find((id) => state.liveViews[id]);
+  const pendingApprovals = state.approvals.filter((a) => a.status === "pending").length;
 
-  const toggleDetails = () => setInspector({ open: !inspector.open, tab: inspector.tab });
   const openTab = (tab: "details" | "memory" | "browser" | "members" | "settings") => setInspector({ open: true, tab });
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex h-16 items-center gap-2 bg-gradient-to-b from-app via-app/85 to-transparent px-3">
-      <div className="pointer-events-auto flex items-center gap-1">
+    <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-line bg-side px-4">
+      <div className="flex min-w-0 items-center gap-2.5">
         <IconButton label="Back" className="md:hidden" onClick={() => open(null)}>
-          <ArrowLeft size={18} />
+          <ArrowLeft size={16} />
         </IconButton>
-        {!sidebarOpen && (
-          <IconButton label="Show sidebar" className="hidden md:inline-flex" onClick={() => setSidebarOpen(true)}>
-            <PanelLeft size={18} />
-          </IconButton>
+        {bot ? <BotAvatar bot={bot} size={26} /> : <RoomAvatar colors={members.map((m) => m.color)} size={26} />}
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <span className="font-display truncate text-[15px] font-bold text-ink">{bot?.name ?? room?.name}</span>
+            {room && <StatusChip tone="indigo">{room.responder === "chief_of_staff" ? "Chief of Staff" : room.responder}</StatusChip>}
+            {running.length > 0 && <StatusChip tone="green">Working</StatusChip>}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-1.5">
+        {pendingApprovals > 0 && (
+          <button
+            onClick={() => setView("approvals")}
+            className="inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-warn bg-warn-soft px-2.5 text-[12.5px] font-medium text-[#B45309] cursor-pointer"
+          >
+            <ShieldAlert size={14} /> {pendingApprovals} Approval{pendingApprovals === 1 ? "" : "s"}
+          </button>
         )}
-      </div>
-
-      <div className="flex flex-1 justify-center">
-        <button
-          onClick={toggleDetails}
-          className="pointer-events-auto flex max-w-full items-center gap-2 rounded-full bg-raised/90 py-1.5 pr-4 pl-1.5 ring-1 ring-line backdrop-blur transition-colors hover:bg-raised-2"
-          title={inspector.open ? "Hide details" : "Show details"}
-        >
-          {bot ? <BotAvatar bot={bot} size={26} /> : <RoomAvatar colors={members.map((m) => m.color)} size={26} />}
-          <span className="truncate text-[15px] font-medium">{bot?.name ?? room?.name}</span>
-          {running.length > 0 && <span className="h-2 w-2 shrink-0 rounded-full bg-ok" title="Working" />}
-        </button>
-      </div>
-
-      <div className="pointer-events-auto flex items-center gap-1">
         {browserBotId && (
           <button
-            onClick={() => {
-              if (bot) openTab("browser");
-              else open(`dm:${browserBotId}`);
-            }}
-            className="flex h-9 items-center gap-1.5 rounded-full bg-accent-soft px-3 text-[13px] font-medium text-[#8db4ff] ring-1 ring-accent/30 hover:bg-[rgb(52_120_246/0.22)]"
+            onClick={() => (bot ? openTab("browser") : open(`dm:${browserBotId}`))}
+            className="inline-flex h-8 items-center gap-1.5 rounded-[6px] border border-accent/30 bg-accent-soft px-2.5 text-[12.5px] font-medium text-accent cursor-pointer"
           >
-            <MonitorPlay size={15} />
-            <span className="hidden sm:inline">Watch the browser</span>
+            <MonitorPlay size={14} /> Live browser
           </button>
         )}
         <div className="relative">
           <IconButton label="More" onClick={() => setMenu((m) => !m)}>
-            <MoreHorizontal size={18} />
+            <MoreHorizontal size={17} />
           </IconButton>
           {menu && (
             <Menu
-              className="top-11 right-0"
+              className="top-10 right-0"
               onClose={() => setMenu(false)}
               items={[
-                ...(bot
-                  ? [
-                      { label: "Memory", icon: <NotebookPen size={15} />, onClick: () => openTab("memory") },
-                      { label: "Browser", icon: <MonitorPlay size={15} />, onClick: () => openTab("browser") },
-                    ]
-                  : []),
-                { label: "Clear chat", icon: <Eraser size={15} />, onClick: clear, danger: true },
+                { label: "Memory", icon: <NotebookPen size={14} />, onClick: () => openTab("memory") },
+                ...(bot ? [{ label: "Browser", icon: <MonitorPlay size={14} />, onClick: () => openTab("browser") }] : []),
+                { label: "Clear chat", icon: <Eraser size={14} />, onClick: clear, danger: true },
               ]}
             />
           )}
         </div>
-        {!inspector.open && (
-          <IconButton label="Show details" onClick={() => openTab(bot ? "details" : "members")}>
-            <PanelRight size={18} />
-          </IconButton>
-        )}
+        <IconButton
+          label={inspector.open ? "Hide inspector" : "Show inspector"}
+          onClick={() => setInspector({ open: !inspector.open, tab: bot ? "details" : "members" })}
+        >
+          <PanelRight size={17} />
+        </IconButton>
       </div>
     </div>
   );
@@ -103,27 +95,31 @@ function TopBar({ bot, room, members, running }: { bot?: Bot; room?: Room; membe
 
 function EmptyState({ bot, room, members, onPick }: { bot?: Bot; room?: Room; members: Bot[]; onPick: (text: string) => void }) {
   const suggestions = bot
-    ? bot.tools.webSearch
-      ? ["What's new in open-source LLMs this week?", "remember that I prefer short answers", "Compare three vector databases for a small app"]
-      : ["Draft a short launch post for my project", "remember that I write in a casual tone", "ask me something"]
-    : ["Plan a launch for next Friday", "@everyone introduce yourselves", "Research our top 3 competitors and draft a summary"];
+    ? bot.tools.dataAnalysis
+      ? ["Analyze meetuniversity_sales_sample.csv for conversion bottlenecks and segment revenue", "remember that I prefer ROI tables before prose"]
+      : bot.skills.includes("code-review")
+        ? ["Inspect GitHub repository Studio1-OSS/OpenCrewBot and list top technical issues", "remember that I want security issues prioritized first"]
+        : ["Search for MeetUniversity and summarize their 3 product lines", "remember that I prefer concise executive bullets", "ask me something"]
+    : [
+        "Evaluate a new B2B SaaS product launch: competitor pricing, target ICP, 30-day launch campaign, and revenue funnel assumptions.",
+        "Research the competitive landscape for MeetUniversity (Aspirations, Study Abroad, School Partnerships) with pricing, positioning, comparison table, and strategic opportunities.",
+        "Create a marketing campaign targeting Class 11 students for MeetUniversity Aspirations with audience research, creative concepts, and a 30-day content calendar.",
+        "Analyze meetuniversity_sales_sample.csv (or any uploaded CSV/XLSX) to identify conversion bottlenecks, segment performance, and revenue recommendations.",
+      ];
+
   return (
-    <div className="mx-auto flex min-h-full max-w-lg flex-col items-center justify-center px-6 pt-16 pb-8 text-center">
-      {bot ? <BotAvatar bot={bot} size={84} /> : <RoomAvatar colors={members.map((m) => m.color)} size={84} />}
-      <h2 className="mt-4 text-[22px] font-semibold tracking-tight">{bot?.name ?? room?.name}</h2>
-      <p className="mt-1.5 text-[14.5px] leading-relaxed text-mute">{bot ? bot.description : room?.topic || "A group chat with your bots."}</p>
-      {room && (
-        <p className="mt-3 text-[13px] leading-relaxed text-faint">
-          @mention a bot to choose who answers. Otherwise{" "}
-          {room.responder === "auto" ? "Jev routes the message" : room.responder === "lead" ? "the lead answers" : "everyone answers"}.
-        </p>
-      )}
-      <div className="mt-7 flex flex-wrap justify-center gap-2">
+    <div className="mx-auto flex min-h-full max-w-2xl flex-col items-center justify-center px-6 py-12 text-center">
+      {bot ? <BotAvatar bot={bot} size={72} /> : <RoomAvatar colors={members.map((m) => m.color)} size={72} />}
+      <h2 className="font-display mt-4 text-[24px] font-bold text-ink">{bot?.name ?? room?.name}</h2>
+      <p className="mt-1.5 max-w-lg text-[14.5px] leading-relaxed text-mute">
+        {bot ? bot.description : room?.topic || "Multi-agent collaboration room."}
+      </p>
+      <div className="mt-6 grid w-full gap-2 text-left">
         {suggestions.map((s) => (
           <button
             key={s}
             onClick={() => onPick(s)}
-            className="rounded-full bg-raised px-4 py-2 text-[13.5px] text-ink ring-1 ring-line transition-colors hover:bg-raised-2"
+            className="genesis-card genesis-card-interactive px-4 py-3 text-[13.5px] text-ink cursor-pointer"
           >
             {s}
           </button>
@@ -141,7 +137,6 @@ function readDraft(conversationId: string): string {
   }
 }
 
-/** Keyed by conversation (and by a picked suggestion), so it starts fresh for each. */
 function Composer({
   conversationId,
   name,
@@ -157,10 +152,10 @@ function Composer({
 }) {
   const { toast } = useApp();
   const [text, setText] = useState(() => prefill ?? readDraft(conversationId));
-  const [sending, setSending] = useState(false);
   const [mention, setMention] = useState<{ query: string; start: number } | null>(null);
   const [highlight, setHighlight] = useState(0);
   const [plusMenu, setPlusMenu] = useState(false);
+  const [sending, setSending] = useState(false);
   const ref = useRef<HTMLTextAreaElement>(null);
   const clear = useClear(conversationId);
 
@@ -169,9 +164,10 @@ function Composer({
       if (text) sessionStorage.setItem(`draft:${conversationId}`, text);
       else sessionStorage.removeItem(`draft:${conversationId}`);
     } catch {
-      // storage may be unavailable
+      // ignore
     }
   }, [text, conversationId]);
+
   useEffect(() => {
     if (prefill) ref.current?.focus();
   }, [prefill]);
@@ -180,11 +176,11 @@ function Composer({
     const el = ref.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 220)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
   }, [text]);
 
   const options = mention
-    ? [...members, { id: "everyone", name: "everyone", handle: "everyone", title: "All members", color: "#8a8a8a" } as Bot].filter(
+    ? [...members, { id: "everyone", name: "everyone", handle: "everyone", title: "All members", color: "#6366F1" } as Bot].filter(
         (m) => m.handle.startsWith(mention.query.toLowerCase()) || m.name.toLowerCase().startsWith(mention.query.toLowerCase()),
       )
     : [];
@@ -244,10 +240,10 @@ function Composer({
   };
 
   return (
-    <div className="shrink-0 px-4 pt-2 pb-4">
-      <div className="relative mx-auto max-w-[780px]">
+    <div className="shrink-0 border-t border-line bg-side px-4 py-3">
+      <div className="relative mx-auto max-w-[820px]">
         {mention && options.length > 0 && (
-          <ul role="listbox" aria-label="Mention a bot" className="absolute bottom-full left-0 mb-2 w-72 rounded-2xl bg-raised p-1.5 shadow-pop ring-1 ring-line-strong">
+          <ul role="listbox" className="absolute bottom-full left-0 mb-2 w-72 rounded-[8px] border border-line bg-raised p-1.5 shadow-lg">
             {options.map((m, i) => (
               <li key={m.id} role="option" aria-selected={i === highlight}>
                 <button
@@ -255,28 +251,28 @@ function Composer({
                     e.preventDefault();
                     pickMention(m.handle);
                   }}
-                  className={clsx("flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[14px]", i === highlight ? "bg-raised-2" : "hover:bg-raised-2")}
+                  className={clsx("flex w-full items-center gap-2.5 rounded-[6px] px-2.5 py-2 text-left text-[13.5px] cursor-pointer", i === highlight ? "bg-active" : "hover:bg-hover")}
                 >
-                  <BotAvatar bot={m} size={26} />
-                  <span className="font-medium">@{m.handle}</span>
-                  <span className="truncate text-[12.5px] text-mute">{m.title}</span>
+                  <BotAvatar bot={m} size={24} />
+                  <span className="font-medium text-ink">@{m.handle}</span>
+                  <span className="truncate text-[12px] text-mute">{m.title}</span>
                 </button>
               </li>
             ))}
           </ul>
         )}
-        <div className="flex items-end gap-2 rounded-[28px] bg-raised p-2 ring-1 ring-line transition focus-within:ring-line-strong">
+        <div className="flex items-end gap-2 rounded-[8px] border border-line bg-app p-2 focus-within:border-accent">
           <div className="relative">
-            <IconButton label="More actions" onClick={() => setPlusMenu((v) => !v)} className="bg-raised-2 text-ink">
-              <Plus size={18} />
+            <IconButton label="Actions" onClick={() => setPlusMenu((v) => !v)}>
+              <Plus size={17} />
             </IconButton>
             {plusMenu && (
               <Menu
-                className="bottom-12 left-0"
+                className="bottom-11 left-0"
                 onClose={() => setPlusMenu(false)}
                 items={[
-                  ...(members.length ? [{ label: "Mention a bot", icon: <AtSign size={15} />, onClick: startMention }] : []),
-                  { label: "Clear chat", icon: <Eraser size={15} />, onClick: clear, danger: true },
+                  ...(members.length ? [{ label: "Mention an agent", icon: <AtSign size={14} />, onClick: startMention }] : []),
+                  { label: "Clear chat", icon: <Eraser size={14} />, onClick: clear, danger: true },
                 ]}
               />
             )}
@@ -285,7 +281,7 @@ function Composer({
             ref={ref}
             rows={1}
             value={text}
-            placeholder={`Message ${name}`}
+            placeholder={`Instruct ${name}…`}
             aria-label="Message"
             onChange={(e) => {
               setText(e.target.value);
@@ -312,23 +308,23 @@ function Composer({
                 void send();
               }
             }}
-            className="max-h-[220px] min-h-[36px] flex-1 resize-none bg-transparent px-1 py-2 text-[15px] leading-snug placeholder:text-faint focus:outline-none"
+            className="max-h-[200px] min-h-[34px] flex-1 resize-none bg-transparent px-1 py-1.5 text-[14.5px] leading-snug text-ink placeholder:text-faint focus:outline-none"
           />
           {running && (
-            <IconButton label="Stop" onClick={stop} className="bg-raised-2 text-ink">
+            <IconButton label="Stop" onClick={stop} className="border border-line bg-raised text-ink">
               <Square size={13} fill="currentColor" />
             </IconButton>
           )}
-          <IconButton
-            label="Send"
+          <button
+            type="button"
+            aria-label="Send"
             onClick={send}
             disabled={!text.trim() || sending}
-            className="bg-accent text-accent-ink hover:bg-accent-hover hover:text-accent-ink disabled:bg-raised-2 disabled:text-faint disabled:opacity-100"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] bg-accent text-accent-ink transition-colors hover:bg-accent-hover disabled:bg-raised-2 disabled:text-faint cursor-pointer"
           >
-            <ArrowUp size={18} strokeWidth={2.4} />
-          </IconButton>
+            <ArrowUp size={16} strokeWidth={2.2} />
+          </button>
         </div>
-        {running && <p className="mt-2 text-center text-[12px] text-faint">Messages you send now wait until this reply finishes.</p>}
       </div>
     </div>
   );
@@ -343,8 +339,10 @@ function shouldShowAuthor(messages: ChatMessage[], i: number, isRoom: boolean): 
 }
 
 export function ChatView() {
-  const { state, sidebarOpen, setSidebarOpen } = useApp();
+  const { state, dispatch, toast } = useApp();
   const [prefill, setPrefill] = useState<{ conversationId: string; text: string; n: number } | null>(null);
+  const [steerText, setSteerText] = useState("");
+  const [steering, setSteering] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const pinnedToBottom = useRef(true);
 
@@ -355,12 +353,30 @@ export function ChatView() {
   const messages = useMemo(() => (id ? state.transcripts[id] : undefined), [id, state.transcripts]);
   const running = (id && state.summaries[id]?.running) || [];
   const members = room ? room.memberIds.map((m) => state.bots.find((b) => b.id === m)).filter((b): b is Bot => Boolean(b)) : [];
+  const activeRun = room
+    ? state.runs.find((r) => r.roomId === room.id && ["planning", "running", "consolidating", "awaiting_approval", "interrupted"].includes(r.status))
+    : undefined;
+
+  const steerRun = async (action: "interrupt" | "resume" | "cancel") => {
+    if (!activeRun || steering) return;
+    setSteering(true);
+    try {
+      await api.runAction(activeRun.id, action, action === "interrupt" ? { instruction: steerText.trim() } : undefined);
+      if (action === "interrupt") setSteerText("");
+      const refreshed = await api.runs();
+      dispatch({ type: "runs", runs: refreshed.runs });
+      toast(action === "interrupt" ? "Run interrupted and replanned with your instruction." : `Run ${action} applied.`);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Could not update active run.");
+    } finally {
+      setSteering(false);
+    }
+  };
 
   useEffect(() => {
     pinnedToBottom.current = true;
   }, [id]);
 
-  // Follow new output only while the reader is already at the bottom.
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el && pinnedToBottom.current) el.scrollTop = el.scrollHeight;
@@ -368,20 +384,15 @@ export function ChatView() {
 
   if (!id || (!bot && !room)) {
     return (
-      <div className="relative flex flex-1 flex-col items-center justify-center px-6 text-center">
-        {!sidebarOpen && (
-          <IconButton label="Show sidebar" className="absolute top-3.5 left-3" onClick={() => setSidebarOpen(true)}>
-            <PanelLeft size={18} />
-          </IconButton>
-        )}
-        <p className="text-[17px] font-medium">{state.loaded ? "Pick a bot or a room" : "Loading…"}</p>
-        {state.loaded && <p className="mt-1.5 max-w-sm text-[14px] text-mute">Every contact is an AI teammate with its own model, tools and memory.</p>}
+      <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
+        <p className="font-display text-[18px] font-bold text-ink">{state.loaded ? "Select a room or agent" : "Loading workforce…"}</p>
+        <p className="mt-1.5 max-w-sm text-[14px] text-mute">Choose any collaboration room or specialized agent on the left to start instructing.</p>
       </div>
     );
   }
 
   return (
-    <div className="relative flex min-w-0 flex-1 flex-col">
+    <div className="flex min-w-0 flex-1 flex-col bg-app">
       <TopBar bot={bot} room={room} members={members} running={running} />
       <div
         ref={scroller}
@@ -392,17 +403,59 @@ export function ChatView() {
         className="min-h-0 flex-1 overflow-y-auto"
       >
         {messages === undefined ? (
-          <p className="px-6 pt-24 text-center text-sm text-mute">Loading messages…</p>
+          <p className="px-6 pt-16 text-center text-[14px] text-mute">Loading messages…</p>
         ) : messages.length === 0 ? (
           <EmptyState bot={bot} room={room} members={members} onPick={(text) => setPrefill((p) => ({ conversationId: id, text, n: (p?.n ?? 0) + 1 }))} />
         ) : (
-          <div className="mx-auto max-w-[780px] space-y-4 px-4 pt-20 pb-6">
+          <div className="mx-auto max-w-[820px] space-y-4 px-4 py-6">
             {messages.map((m, i) => (
               <MessageItem key={m.id} message={m} bot={state.bots.find((b) => b.id === m.botId)} showAuthor={shouldShowAuthor(messages, i, Boolean(room))} />
             ))}
           </div>
         )}
       </div>
+      {activeRun && (
+        <div className="shrink-0 border-t border-line bg-raised px-4 py-2">
+          <div className="mx-auto flex max-w-[820px] flex-wrap items-center gap-2 text-[12.5px]">
+            <StatusChip tone={activeRun.status === "interrupted" ? "amber" : "indigo"}>
+              Run {activeRun.id} · {activeRun.tasks.filter((t) => t.status === "completed").length}/{activeRun.tasks.length} {activeRun.status}
+            </StatusChip>
+            <input
+              value={steerText}
+              onChange={(e) => setSteerText(e.target.value)}
+              placeholder="Steer or interrupt active run with new instructions…"
+              className="min-w-[200px] flex-1 rounded-[6px] border border-line bg-app px-2.5 py-1 text-[12.5px] text-ink placeholder:text-faint focus:border-accent focus:outline-none"
+            />
+            <button
+              type="button"
+              disabled={steering || !steerText.trim()}
+              onClick={() => void steerRun("interrupt")}
+              className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-line bg-app px-2.5 text-[12px] font-medium text-ink hover:bg-hover disabled:opacity-40 cursor-pointer"
+            >
+              <GitBranch size={12} /> Interrupt & Adapt
+            </button>
+            {activeRun.status === "interrupted" ? (
+              <button
+                type="button"
+                disabled={steering}
+                onClick={() => void steerRun("resume")}
+                className="inline-flex h-7 items-center gap-1 rounded-[6px] bg-accent px-2.5 text-[12px] font-medium text-accent-ink hover:bg-accent-hover disabled:opacity-40 cursor-pointer"
+              >
+                <Play size={12} /> Resume
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={steering}
+                onClick={() => void steerRun("cancel")}
+                className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-danger/40 bg-danger-soft px-2.5 text-[12px] font-medium text-danger disabled:opacity-40 cursor-pointer"
+              >
+                <Square size={11} /> Cancel
+              </button>
+            )}
+          </div>
+        </div>
+      )}
       <Composer
         key={`${id}:${prefill?.conversationId === id ? prefill.n : 0}`}
         conversationId={id}

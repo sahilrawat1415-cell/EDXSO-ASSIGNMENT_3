@@ -8,7 +8,7 @@ import { BotForm, MemoryEditor } from "./BotForms";
 import { ModelPicker } from "./ModelPicker";
 import { RoomForm } from "./RoomForms";
 import { useApp, type InspectorTab } from "./OpenCrewBotApp";
-import { BotAvatar, Button, IconButton, Mascot, RoomAvatar, Tabs, Toggle } from "./ui";
+import { BotAvatar, Button, IconButton, Mascot, RoomAvatar, StatusChip, Tabs, TagChip, Toggle } from "./ui";
 import { useConnections } from "@/lib/client/use-connections";
 
 function BrowserView({ bot }: { bot: Bot }) {
@@ -23,13 +23,13 @@ function BrowserView({ bot }: { bot: Bot }) {
           title={`${bot.name}'s live browser`}
           sandbox="allow-same-origin allow-scripts"
           allow="clipboard-read; clipboard-write"
-          className="aspect-[4/3] w-full rounded-2xl bg-black ring-1 ring-line"
+          className="aspect-[4/3] w-full rounded-[8px] border border-line bg-app"
         />
-        <div className="flex items-center justify-between gap-2 px-1 text-[12.5px] text-mute">
+        <div className="flex items-center justify-between text-[12.5px] text-mute">
           <span className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-ok" /> Live. Click inside to take over.
+            <span className="h-2 w-2 rounded-full bg-ok" /> Live browser active
           </span>
-          <a href={liveUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-ink hover:underline">
+          <a href={liveUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-accent hover:underline">
             Open <ExternalLink size={12} />
           </a>
         </div>
@@ -41,42 +41,36 @@ function BrowserView({ bot }: { bot: Bot }) {
     try {
       await api.updateBot(bot.id, { tools: { ...bot.tools, browser: true } });
     } catch (error) {
-      toast(error instanceof Error ? error.message : "Couldn't turn the browser on.");
+      toast(error instanceof Error ? error.message : "Couldn't turn browser on.");
     }
   };
 
   return (
-    <div className="space-y-2">
-      <div className="flex aspect-[4/3] flex-col items-center justify-center gap-3 rounded-2xl bg-raised px-6 text-center">
-        <div className="relative">
-          <Mascot color="#8a8a8a" size={44} className="opacity-70" asleep />
-          <span className="absolute -top-2 -right-3 text-[11px] font-semibold text-faint">z z</span>
-        </div>
-        <div>
-          <p className="text-[14.5px] font-medium">{bot.tools.browser ? "Browser is asleep" : "Browser is off"}</p>
-          <p className="mt-1 text-[12.5px] leading-snug text-mute">
-            {bot.tools.browser
-              ? state.status?.keys.browserbase
-                ? "It wakes up on Browserbase the first time this bot opens a page."
-                : "Add BROWSERBASE_API_KEY to wake it."
-              : "Turn it on to let this bot browse the web in a cloud browser."}
-          </p>
-        </div>
-        {!bot.tools.browser && (
-          <Button size="sm" onClick={turnOn}>
-            Turn on
-          </Button>
-        )}
+    <div className="flex aspect-[4/3] flex-col items-center justify-center gap-3 rounded-[12px] border border-line bg-app px-6 text-center">
+      <Mascot color="#9C9C9C" size={42} asleep />
+      <div>
+        <p className="text-[14px] font-medium text-ink">{bot.tools.browser ? "Browser idle" : "Browser disabled"}</p>
+        <p className="mt-1 text-[12.5px] text-mute">
+          {bot.tools.browser
+            ? state.status?.keys.browserbase
+              ? "Launches on Browserbase when this agent navigates."
+              : "Set BROWSERBASE_API_KEY in Models & Keys to launch."
+            : "Enable cloud browser access for interactive scraping."}
+        </p>
       </div>
-      <p className="text-center text-[12.5px] text-faint">{bot.name}&apos;s browser</p>
+      {!bot.tools.browser && (
+        <Button size="sm" onClick={turnOn}>
+          Enable browser
+        </Button>
+      )}
     </div>
   );
 }
 
 function Card({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="rounded-2xl bg-raised px-4 py-3.5">
-      <h3 className="mb-1.5 text-[12.5px] font-medium text-faint">{title}</h3>
+    <section className="rounded-[8px] border border-line bg-app px-3.5 py-3">
+      <h3 className="mb-1.5 text-[11.5px] font-medium tracking-wider text-faint uppercase">{title}</h3>
       {children}
     </section>
   );
@@ -85,15 +79,16 @@ function Card({ title, children }: { title: string; children: ReactNode }) {
 const TOOL_LABELS: Record<keyof Bot["tools"], string> = {
   webSearch: "Web search",
   memory: "Memory",
+  dataAnalysis: "Data analysis",
+  files: "Workspace files",
   codeMode: "Code mode",
   browser: "Browser",
-  askUser: "Asks questions",
+  askUser: "Ask user",
 };
 
-/** Which connected apps and MCP servers this bot may use. */
 function BotConnections({ bot }: { bot: Bot }) {
-  const { state, setPanel, toast } = useApp();
-  const { options, loading, data } = useConnections(state.connectionsVersion);
+  const { state, setView, toast } = useApp();
+  const { options, loading } = useConnections(state.connectionsVersion);
   const [saving, setSaving] = useState<string | null>(null);
 
   const toggle = async (id: string, on: boolean) => {
@@ -108,41 +103,33 @@ function BotConnections({ bot }: { bot: Bot }) {
     }
   };
 
-  // Connections the bot still lists but that are gone (disconnected app) stay visible so they can be switched off.
-  const known = new Set(options.map((o) => o.id));
-  const stale = data ? bot.connections.filter((c) => !known.has(c)) : [];
-
   return (
-    <Card title="Connections">
-      {loading && <p className="text-[13px] text-mute">Loading…</p>}
-      {!loading && options.length === 0 && stale.length === 0 && (
-        <p className="text-[13.5px] leading-relaxed text-mute">No apps connected yet. Connect Slack, GitHub and more, then switch them on here.</p>
+    <Card title="Connected Services">
+      {loading && <p className="text-[12.5px] text-mute">Loading…</p>}
+      {!loading && options.length === 0 && (
+        <p className="text-[12.5px] text-mute">Native GitHub, Email, Slack & Notion adapters + MCP servers can be configured in Integrations.</p>
       )}
-      {(options.length > 0 || stale.length > 0) && (
+      {options.length > 0 && (
         <div className="-my-1 divide-y divide-line">
           {options.map((o) => (
             <Toggle
               key={o.id}
               label={o.name}
-              hint={o.kind === "mcp" ? "MCP server" : "via Composio"}
+              hint={o.kind.toUpperCase()}
               checked={bot.connections.includes(o.id)}
               disabled={saving === o.id}
               onChange={(v) => toggle(o.id, v)}
             />
           ))}
-          {stale.map((id) => (
-            <Toggle key={id} label={id.replace(/^composio:|^mcp:/, "")} hint="Not connected any more" checked disabled={saving === id} onChange={() => toggle(id, false)} />
-          ))}
         </div>
       )}
-      <button onClick={() => setPanel({ kind: "connections" })} className="mt-2.5 text-[12.5px] font-medium text-[#8db4ff] hover:underline">
-        Manage connections
+      <button onClick={() => setView("integrations")} className="mt-2 text-[12.5px] font-medium text-accent hover:underline cursor-pointer">
+        Open Integration Manager
       </button>
     </Card>
   );
 }
 
-/** A calm summary of the bot; the full form only appears when you choose Edit. */
 function BotDetails({ bot }: { bot: Bot }) {
   const { state, toast } = useApp();
   const [editing, setEditing] = useState(false);
@@ -151,18 +138,19 @@ function BotDetails({ bot }: { bot: Bot }) {
     if (id === bot.model) return;
     try {
       await api.updateBot(bot.id, { model: id });
-      toast(`${bot.name} now uses ${state.models.find((m) => m.id === id)?.label ?? id}, from its next reply.`);
+      toast(`${bot.name} switched to ${state.models.find((m) => m.id === id)?.label ?? id}.`);
     } catch (error) {
-      toast(error instanceof Error ? error.message : "Couldn't switch the model.");
+      toast(error instanceof Error ? error.message : "Couldn't switch model.");
     }
   };
+
   const tools = (Object.keys(TOOL_LABELS) as (keyof Bot["tools"])[]).filter((k) => bot.tools[k]);
 
   if (editing) {
     return (
       <div>
         <div className="mb-4 flex items-center justify-between">
-          <span className="text-[14px] font-medium">Edit {bot.name}</span>
+          <span className="text-[14px] font-medium text-ink">Edit {bot.name}</span>
           <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>
             Done
           </Button>
@@ -173,35 +161,48 @@ function BotDetails({ bot }: { bot: Bot }) {
   }
 
   return (
-    <div className="space-y-2.5">
-      <Card title="About">
-        <p className="text-[14px] leading-relaxed">{bot.description || <span className="text-mute">No description yet.</span>}</p>
-        {bot.instructions && <p className="mt-2 line-clamp-4 text-[13px] leading-relaxed text-mute">{bot.instructions}</p>}
+    <div className="space-y-3">
+      <Card title="Mandate & Permission">
+        <p className="text-[13.5px] leading-relaxed text-ink">{bot.description || "No description."}</p>
+        <div className="mt-2.5 flex flex-wrap gap-1.5">
+          <StatusChip tone={bot.approval === "full" ? "green" : bot.approval === "controlled" ? "indigo" : "amber"}>
+            {bot.approval === "full" ? "Full Access" : bot.approval === "controlled" ? "Controlled Access" : "Ask First"}
+          </StatusChip>
+          {bot.isChiefOfStaff && <StatusChip tone="brand">Chief of Staff</StatusChip>}
+        </div>
       </Card>
+
       <section>
-        <h3 className="mb-1.5 px-1 text-[12.5px] font-medium text-faint">Default model</h3>
+        <h3 className="mb-1.5 text-[11.5px] font-medium tracking-wider text-faint uppercase">Model</h3>
         <ModelPicker value={bot.model} onChange={switchModel} />
-        {state.status?.mock && <p className="mt-1.5 px-1 text-[12px] text-faint">Mock mode: replies use a scripted model until NEBIUS_API_KEY is set.</p>}
       </section>
-      <Card title="Tools">
-        {tools.length ? (
+
+      <Card title="Skills">
+        {bot.skills?.length ? (
           <div className="flex flex-wrap gap-1.5">
-            {tools.map((t) => (
-              <span key={t} className="rounded-full bg-raised-2 px-2.5 py-1 text-[12.5px]">
-                {TOOL_LABELS[t]}
-              </span>
+            {bot.skills.map((s) => (
+              <TagChip key={s}>{s}</TagChip>
             ))}
           </div>
         ) : (
-          <p className="text-[13.5px] text-mute">No tools. It only chats.</p>
-        )}
-        {bot.tools.browser && (
-          <p className="mt-2.5 text-[12.5px] text-mute">{bot.approval === "full" ? "Full access: browses without asking." : "Asks before each browser action."}</p>
+          <p className="text-[12.5px] text-mute">Dynamic skill matching active.</p>
         )}
       </Card>
+
+      <Card title="Tools">
+        <div className="flex flex-wrap gap-1.5">
+          {tools.map((t) => (
+            <span key={t} className="rounded-[4px] border border-line bg-raised px-2 py-0.5 text-[12px] text-ink">
+              {TOOL_LABELS[t]}
+            </span>
+          ))}
+        </div>
+      </Card>
+
       <BotConnections bot={bot} />
-      <Button className="mt-2 w-full" onClick={() => setEditing(true)}>
-        <Pencil size={14} /> Edit details
+
+      <Button className="w-full" onClick={() => setEditing(true)}>
+        <Pencil size={14} /> Edit Agent Config
       </Button>
     </div>
   );
@@ -211,13 +212,13 @@ function BotInspector({ bot, tab, setTab }: { bot: Bot; tab: InspectorTab; setTa
   const current = tab === "members" || tab === "settings" ? "details" : tab;
   return (
     <>
-      <div className="flex flex-col items-center px-6 pt-2 pb-5 text-center">
-        <BotAvatar bot={bot} size={76} />
-        <h2 className="mt-3 text-[19px] font-semibold tracking-tight">{bot.name}</h2>
-        <p className="mt-0.5 text-[13px] text-mute">
-          {bot.title || "No role yet"} · @{bot.handle}
+      <div className="flex flex-col items-center px-5 pt-4 pb-4 text-center border-b border-line">
+        <BotAvatar bot={bot} size={60} />
+        <h2 className="font-display mt-2.5 text-[17px] font-bold text-ink">{bot.name}</h2>
+        <p className="text-[12.5px] text-mute">
+          {bot.title} · <span className="font-mono">@{bot.handle}</span>
         </p>
-        <div className="mt-4">
+        <div className="mt-3">
           <Tabs
             value={current}
             onChange={setTab}
@@ -229,7 +230,7 @@ function BotInspector({ bot, tab, setTab }: { bot: Bot; tab: InspectorTab; setTa
           />
         </div>
       </div>
-      <div className="px-5 pb-6">
+      <div className="p-4">
         {current === "details" && <BotDetails key={bot.id} bot={bot} />}
         {current === "memory" && <MemoryEditor bot={bot} />}
         {current === "browser" && <BrowserView bot={bot} />}
@@ -242,48 +243,49 @@ function RoomInspector({ room, tab, setTab }: { room: Room; tab: InspectorTab; s
   const { state, open } = useApp();
   const members = room.memberIds.map((id) => state.bots.find((b) => b.id === id)).filter((b): b is Bot => Boolean(b));
   const running = state.summaries[`room:${room.id}`]?.running ?? [];
-  const current = tab === "settings" ? "settings" : "members";
+  const current = tab === "settings" || tab === "memory" ? tab : "members";
+
   return (
     <>
-      <div className="flex flex-col items-center px-6 pt-2 pb-5 text-center">
-        <RoomAvatar colors={members.map((m) => m.color)} size={76} />
-        <h2 className="mt-3 text-[19px] font-semibold tracking-tight">{room.name}</h2>
-        <p className="mt-0.5 text-[13px] text-mute">{room.topic || `${members.length} bots`}</p>
-        <div className="mt-4">
+      <div className="flex flex-col items-center px-5 pt-4 pb-4 text-center border-b border-line">
+        <RoomAvatar colors={members.map((m) => m.color)} size={60} />
+        <h2 className="font-display mt-2.5 text-[17px] font-bold text-ink">{room.name}</h2>
+        <p className="mt-0.5 text-[12.5px] text-mute">{room.topic || `${members.length} agents`}</p>
+        <div className="mt-3">
           <Tabs
             value={current}
             onChange={setTab}
             tabs={[
               { value: "members", label: "Members" },
+              { value: "memory", label: "Room Memory" },
               { value: "settings", label: "Settings" },
             ]}
           />
         </div>
       </div>
-      <div className="px-5 pb-6">
+      <div className="p-4">
         {current === "members" && (
-          <ul className="space-y-1">
+          <ul className="divide-y divide-line rounded-[8px] border border-line bg-app">
             {members.map((bot) => (
               <li key={bot.id}>
                 <button
                   onClick={() => open(`dm:${bot.id}`)}
-                  className="flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left hover:bg-hover"
-                  title={`Message ${bot.name} directly`}
+                  className="flex w-full items-center gap-3 px-3 py-2.5 text-left hover:bg-hover cursor-pointer"
                 >
-                  <BotAvatar bot={bot} size={38} busy={running.includes(bot.id)} />
+                  <BotAvatar bot={bot} size={32} busy={running.includes(bot.id)} />
                   <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-2 text-[14.5px] font-medium">
+                    <span className="flex items-center gap-2 text-[13.5px] font-medium text-ink">
                       {bot.name}
-                      {bot.id === room.leadId && <span className="rounded-full bg-raised-2 px-2 py-0.5 text-[11px] font-normal text-mute">lead</span>}
+                      {bot.id === room.leadId && <StatusChip tone="indigo">Lead</StatusChip>}
                     </span>
-                    <span className="block truncate text-[13px] text-mute">{bot.title || bot.description}</span>
+                    <span className="block truncate text-[12px] text-mute">{bot.title || bot.description}</span>
                   </span>
                 </button>
               </li>
             ))}
-            {members.length === 0 && <p className="px-3 py-6 text-center text-sm text-mute">No members yet. Add some in Settings.</p>}
           </ul>
         )}
+        {current === "memory" && <MemoryEditor scopeOverride={`room:${room.id}`} />}
         {current === "settings" && <RoomForm key={JSON.stringify(room)} room={room} />}
       </div>
     </>
@@ -300,9 +302,10 @@ export function Inspector() {
 
   return (
     <aside aria-label="Details" className="flex h-full w-full flex-col bg-side">
-      <div className="flex h-16 shrink-0 items-center justify-end px-3">
-        <IconButton label="Close details" onClick={() => setInspector({ ...inspector, open: false })} className="bg-raised">
-          <X size={17} />
+      <div className="flex h-12 shrink-0 items-center justify-between border-b border-line px-4">
+        <span className="text-[12px] font-medium tracking-wider text-faint uppercase">Inspector</span>
+        <IconButton label="Close inspector" onClick={() => setInspector({ ...inspector, open: false })}>
+          <X size={16} />
         </IconButton>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">

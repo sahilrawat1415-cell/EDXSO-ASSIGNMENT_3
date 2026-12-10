@@ -1,12 +1,10 @@
-// Group rooms: decide who answers, give each bot the part of the room it
-// hasn't seen, and let a bot hand off to a teammate by @mentioning them.
+// Group rooms: route messages to Chief of Staff (DAG orchestration), @mentions,
+// Jev decision router, lead fallback, or @everyone—with strict handoff loop prevention.
 import type { Bot, ChatMessage, Room, RouteNote } from "@/lib/shared/types";
 import { listBots, listMessages } from "./db";
 import { pickResponders } from "./jev";
+import { orchestrateRoomGoal, shouldUseChiefOfStaff } from "./orchestrator";
 import { runTurn, stopEpochOf } from "./runtime";
-
-/** How many bot-to-bot @mention hops one message from the person can start. */
-const MAX_HANDOFF_DEPTH = 2;
 
 export function roomConversationId(roomId: string) {
   return `room:${roomId}`;
@@ -30,7 +28,6 @@ function authorName(message: ChatMessage, bots: Map<string, Bot>): string {
   return bots.get(message.botId ?? "")?.name ?? "A former member";
 }
 
-/** Everything in the room since this bot last spoke (at most the last 30 lines). */
 function catchUp(history: ChatMessage[], bot: Bot, bots: Map<string, Bot>): string[] {
   let start = 0;
   for (let i = history.length - 1; i >= 0; i--) {
@@ -56,9 +53,9 @@ function roomPrompt(room: Room, bot: Bot, members: Bot[], lines: string[], hando
     `New in the room since your last message:\n${lines.join("\n") || "(nothing new)"}`,
     "---",
     handoff
-      ? `A teammate @mentioned you. Do the part they asked of you, as ${bot.name}.`
+      ? `A teammate @mentioned you. Complete the delegated subtask cleanly as ${bot.name}.`
       : `Reply to the latest message as ${bot.name}.`,
-    "Add only your part; don't repeat what teammates already said. To hand something to a teammate, @mention their handle.",
+    "Add only your contribution; do not repeat teammates. To hand off to a teammate, @mention their handle.",
   ].join("\n\n");
 }
 
@@ -82,19 +79,45 @@ async function decideResponders(room: Room, members: Bot[], text: string, histor
   return { bots: lead ? [lead] : [], route: { by: "lead" } as RouteNote };
 }
 
-/** Handle the person's new room message: route it, then run each responder in turn. */
 export async function runRoom(room: Room, userMessage: ChatMessage): Promise<void> {
   const allBots = await listBots();
   const bots = new Map(allBots.map((b) => [b.id, b]));
   const members = room.memberIds.map((id) => bots.get(id)).filter((b): b is Bot => Boolean(b));
   if (!members.length) return;
 
+  const text = messageText(userMessage);
+  const mentioned = mentionsIn(text, members);
+  const isEveryone = /@(everyone|all)\b/i.test(text) || room.responder === "everyone";
+
+  if (!isEveryone && shouldUseChiefOfStaff(room, text, mentioned.length > 0)) {
+    await orchestrateRoomGoal(room, text, { conversationId: roomConversationId(room.id) });
+    return;
+  }
+
   const conversationId = roomConversationId(room.id);
   const epoch = stopEpochOf(conversationId);
   const history = await listMessages(conversationId, 60);
-  const { bots: responders, route } = await decideResponders(room, members, messageText(userMessage), history, bots);
+  const { bots: responders, route } = await decideResponders(room, members, text, history, bots);
 
+  const maxHandoffs = room.maxHandoffs ?? 4;
+  const visitedEdges = new Set<string>();
   const queue: Array<{ bot: Bot; route: RouteNote; depth: number }> = responders.map((bot) => ({ bot, route, depth: 0 }));
+
+  // Parallel first wave if @everyone or multi-mention; sequential handoffs with loop guard
+  if (responders.length > 1) {
+    await Promise.all(
+      responders.map((bot) =>
+        runTurn({
+          bot,
+          conversationId,
+          content: roomPrompt(room, bot, members, catchUp(history, bot, bots), false),
+          route,
+        }),
+      ),
+    );
+    return;
+  }
+
   while (queue.length && stopEpochOf(conversationId) === epoch) {
     const { bot, route: note, depth } = queue.shift()!;
     const transcript = await listMessages(conversationId, 60);
@@ -104,9 +127,12 @@ export async function runRoom(room: Room, userMessage: ChatMessage): Promise<voi
       content: roomPrompt(room, bot, members, catchUp(transcript, bot, bots), note.by === "handoff"),
       route: note,
     });
-    if (!reply || reply.status !== "done" || depth >= MAX_HANDOFF_DEPTH) continue;
+    if (!reply || reply.status !== "done" || depth >= maxHandoffs) continue;
+
     for (const next of mentionsIn(messageText(reply), members)) {
-      if (next.id === bot.id || queue.some((q) => q.bot.id === next.id)) continue;
+      const edge = `${bot.id}->${next.id}`;
+      if (next.id === bot.id || visitedEdges.has(edge) || queue.some((q) => q.bot.id === next.id)) continue;
+      visitedEdges.add(edge);
       queue.push({ bot: next, route: { by: "handoff" }, depth: depth + 1 });
     }
   }
