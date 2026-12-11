@@ -2,7 +2,8 @@
 
 > Extended from the MIT-licensed [Studio1-OSS/OpenCrewBot](https://github.com/Studio1-OSS/OpenCrewBot) repository into an intelligent autonomous AI workforce operating system built on **Next.js 16**, **Mastra**, and **SQLite (libSQL)**.
 
-**Recorded Demo Video:** `[Insert 5–10 minute screen-recorded demo URL prior to final submission]`
+**Recorded Demo Video:** https://drive.google.com/file/d/1rufB7Heim8t4NW0JXa2DxIFppNHPU5H3/view?usp=sharing  
+**GitHub Repository:** https://github.com/sahilrawat1415-cell/EDXSO-ASSIGNMENT_3
 
 ---
 
@@ -47,6 +48,12 @@ pnpm lint
 pnpm test
 pnpm build
 ```
+
+### Hosting / Deployment Notes (Railway, Render, Fly.io)
+Because OpenCrewBot uses local **SQLite (`libSQL`)**, disk-backed `MEMORY.md` files, long-lived **SSE streams**, and an in-process **cron scheduler**, deploy it to a persistent-disk Node container host (e.g. **Railway**, **Render with Persistent Disk**, or **Fly.io** — not stateless serverless platforms):
+1. Mount a persistent disk and set `OPENCREWBOT_DATA_DIR=/app/data`.
+2. Start with `pnpm exec next start -H 0.0.0.0 -p ${PORT:-3000}` and set `OPENCREWBOT_ALLOWED_HOSTS=<your-app-domain>`.
+3. Protect the public URL with HTTP Basic Auth or a Zero-Trust proxy (since the app has no built-in user login).
 
 ---
 
