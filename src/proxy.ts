@@ -69,10 +69,12 @@ export function proxy(request: NextRequest) {
 
   const host = request.headers.get("host");
   const trustProxy = Boolean(process.env.RENDER || process.env.RAILWAY_ENVIRONMENT || process.env.SPACE_ID);
-  const forwardedHost = trustProxy ? request.headers.get("x-forwarded-host") : null;
+  const rawForwardedHost = trustProxy ? request.headers.get("x-forwarded-host") : null;
+  const forwardedHost = rawForwardedHost?.split(",")[0]?.trim() || null;
+  const allowed = allowedHosts();
   const hostOk =
-    allowedHosts().has(hostname(host).toLowerCase()) ||
-    Boolean(forwardedHost && allowedHosts().has(hostname(forwardedHost).toLowerCase()));
+    allowed.has(hostname(host).toLowerCase()) ||
+    Boolean(forwardedHost && allowed.has(hostname(forwardedHost).toLowerCase()));
   if (!hostOk) {
     return forbidden("OpenCrewBot only answers on localhost. Set OPENCREWBOT_ALLOWED_HOSTS to serve it on another host name.");
   }
@@ -86,11 +88,25 @@ export function proxy(request: NextRequest) {
   if (origin) {
     let originHost = "";
     try {
-      originHost = new URL(origin).host;
+      originHost = new URL(origin).host.toLowerCase();
     } catch {
       return forbidden("bad origin.");
     }
-    if (originHost !== host && originHost !== forwardedHost) return forbidden("cross-origin request.");
+    const originName = hostname(originHost);
+    const trustedOriginHosts = new Set(
+      [
+        host?.toLowerCase(),
+        forwardedHost?.toLowerCase(),
+        ...(trustProxy
+          ? [process.env.SPACE_HOST, process.env.RENDER_EXTERNAL_HOSTNAME, process.env.RAILWAY_PUBLIC_DOMAIN]
+          : []),
+      ]
+        .map((v) => v?.trim().toLowerCase())
+        .filter((v): v is string => Boolean(v)),
+    );
+    if (!trustedOriginHosts.has(originHost) && !(trustProxy && allowed.has(originName) && !LOCAL_HOSTS.has(originName))) {
+      return forbidden("cross-origin request.");
+    }
   }
 
   return NextResponse.next();

@@ -1,3 +1,13 @@
+---
+title: OpenCrewBot 2.0
+emoji: 🤖
+colorFrom: indigo
+colorTo: green
+sdk: docker
+app_port: 7860
+short_description: Autonomous multi-agent AI workforce on Next.js & Mastra
+---
+
 # OpenCrewBot 2.0 — Autonomous AI Workforce
 
 > Extended from the MIT-licensed [Studio1-OSS/OpenCrewBot](https://github.com/Studio1-OSS/OpenCrewBot) repository into an intelligent autonomous AI workforce operating system built on **Next.js 16**, **Mastra**, and **SQLite (libSQL)**.
@@ -49,18 +59,25 @@ pnpm test
 pnpm build
 ```
 
-### Hosting / Deployment Notes (Render Blueprint Ready)
-Because OpenCrewBot uses local **SQLite (`libSQL`)**, disk-backed `MEMORY.md` files, long-lived **SSE streams**, and an in-process **cron scheduler**, deploy it to a persistent Node container host (e.g. **Render** via the included [`render.yaml`](render.yaml) Blueprint + [`Dockerfile`](Dockerfile), or Railway/Fly.io — not stateless serverless platforms):
-1. Import the repo in **Render → Blueprints** (`render.yaml` configures Docker build, `/api/health`, `start:cloud` on `0.0.0.0:$PORT`, and env prompts for `GOOGLE_API_KEY`, `GROQ_API_KEY`, `TAVILY_API_KEY`, and optional `OPENCREWBOT_AUTH_PASSWORD`).
-2. `src/proxy.ts` automatically allowlists `RENDER_EXTERNAL_HOSTNAME` (and `RAILWAY_PUBLIC_DOMAIN` / `SPACE_HOST`) and protects all routes with HTTP Basic Auth whenever `OPENCREWBOT_AUTH_PASSWORD` is set.
-3. Optional: Upgrade to Render Starter and uncomment `disk:` in `render.yaml` (`mountPath: /app/data`) to persist SQLite + `MEMORY.md` across redeploys.
+### Hosting / Deployment Notes (Hugging Face Spaces & Docker)
+Because OpenCrewBot uses local **SQLite (`libSQL`)**, disk-backed `MEMORY.md` files, long-lived **SSE streams**, and an in-process **cron scheduler**, deploy it to a persistent Docker container host (not stateless serverless platforms like Vercel):
+
+#### Option 1 — Hugging Face Spaces (`sdk: docker`, 16 GB RAM, Port `7860`)
+1. Create a Space on [Hugging Face New Space](https://huggingface.co/new-space) choosing **Docker → Blank** (this repository's `README.md` already includes the required YAML metadata header and non-root `UID 1000` [`Dockerfile`](Dockerfile) listening on `0.0.0.0:7860`).
+2. Push this repository to your Space remote (`git remote add hf https://huggingface.co/spaces/<your-user>/<your-space> && git push hf main`) or sync via GitHub Actions.
+3. Under **Space Settings → Variables and secrets**, add `GOOGLE_API_KEY` and/or `GROQ_API_KEY`, optional `TAVILY_API_KEY`, and optional `OPENCREWBOT_AUTH_PASSWORD`. *(If `OPENCREWBOT_AUTH_PASSWORD` is set, open the direct `https://<user>-<space>.hf.space` URL rather than the embedded iframe so the browser shows the HTTP Basic Auth prompt.)*
+4. `src/proxy.ts` automatically trusts `SPACE_ID`, allowlists `SPACE_HOST`, and parses comma-separated `X-Forwarded-Host` headers behind Hugging Face's reverse proxy.
+
+#### Option 2 — Render / Generic Docker
+[`render.yaml`](render.yaml) is kept as an optional Blueprint template (`healthCheckPath: /api/health`, `$PORT` auto-detected by Next.js). Note that Render Free's 8 GB build limit / 512 MB runtime limit can fail during Next.js 16 Turbopack builds; building via CI/GHCR or using Hugging Face Spaces (16 GB RAM) avoids build OOMs.
 
 ---
 
 ## Automated Test Results (`pnpm test`)
 
-Verified across **5 test files (15 tests total, 15 passed)** in isolated temporary SQLite/workspace directories:
+Verified across **6 test files (18 tests total, 18 passed)** in isolated temporary SQLite/workspace directories:
 
+- [`src/lib/server/__tests__/proxy.test.ts`](src/lib/server/__tests__/proxy.test.ts) (**3 tests**): Strict localhost host allowlist (`403` on unlisted `Host`), Hugging Face Spaces reverse-proxy trust (`SPACE_ID`, `SPACE_HOST`, comma-separated `X-Forwarded-Host`, matching `Origin`), and optional `OPENCREWBOT_AUTH_PASSWORD` HTTP Basic Auth (`401` when missing, `/api/health` exempted).
 - [`src/lib/server/__tests__/security.test.ts`](src/lib/server/__tests__/security.test.ts) (**5 tests**): Ask First rejection guarantees 0 side-effect executions (`executed === false`); Ask First approval executes once; Controlled Access enforces allowlists, domains, repos, destructive flags, and call quotas; SQLite `BEFORE UPDATE`/`BEFORE DELETE` triggers block edits to `audit_logs` and `verifyAuditChain()` passes; stdio MCP servers stay blocked until approved.
 - [`src/lib/server/__tests__/executor.test.ts`](src/lib/server/__tests__/executor.test.ts) (**3 tests**): Cycle sanitization (`sanitizeDag`); true concurrent execution timing proof (`< 340ms` for two `120ms` parallel roots + `120ms` join) + full non-MeetUniversity business orchestration (*AI Cold-Chain Logistics SaaS*); automatic retry, timeout isolation + downstream blocking, manual `retryRunTask`, `interruptAndAdaptWorkflowRun`, `recoverInterruptedRunsOnBoot`, and `cancelWorkflowRun`.
 - [`src/lib/server/__tests__/memory.test.ts`](src/lib/server/__tests__/memory.test.ts) (**1 test**): Agent, room, and project `MEMORY.md` persistence, secret redaction, manual edit reflection in prompts, and provenance tracking.
