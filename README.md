@@ -49,11 +49,11 @@ pnpm test
 pnpm build
 ```
 
-### Hosting / Deployment Notes (Railway, Render, Fly.io)
-Because OpenCrewBot uses local **SQLite (`libSQL`)**, disk-backed `MEMORY.md` files, long-lived **SSE streams**, and an in-process **cron scheduler**, deploy it to a persistent-disk Node container host (e.g. **Railway**, **Render with Persistent Disk**, or **Fly.io** — not stateless serverless platforms):
-1. Mount a persistent disk and set `OPENCREWBOT_DATA_DIR=/app/data`.
-2. Start with `pnpm exec next start -H 0.0.0.0 -p ${PORT:-3000}` and set `OPENCREWBOT_ALLOWED_HOSTS=<your-app-domain>`.
-3. Protect the public URL with HTTP Basic Auth or a Zero-Trust proxy (since the app has no built-in user login).
+### Hosting / Deployment Notes (Render Blueprint Ready)
+Because OpenCrewBot uses local **SQLite (`libSQL`)**, disk-backed `MEMORY.md` files, long-lived **SSE streams**, and an in-process **cron scheduler**, deploy it to a persistent Node container host (e.g. **Render** via the included [`render.yaml`](render.yaml) Blueprint + [`Dockerfile`](Dockerfile), or Railway/Fly.io — not stateless serverless platforms):
+1. Import the repo in **Render → Blueprints** (`render.yaml` configures Docker build, `/api/health`, `start:cloud` on `0.0.0.0:$PORT`, and env prompts for `GOOGLE_API_KEY`, `GROQ_API_KEY`, `TAVILY_API_KEY`, and optional `OPENCREWBOT_AUTH_PASSWORD`).
+2. `src/proxy.ts` automatically allowlists `RENDER_EXTERNAL_HOSTNAME` (and `RAILWAY_PUBLIC_DOMAIN` / `SPACE_HOST`) and protects all routes with HTTP Basic Auth whenever `OPENCREWBOT_AUTH_PASSWORD` is set.
+3. Optional: Upgrade to Render Starter and uncomment `disk:` in `render.yaml` (`mountPath: /app/data`) to persist SQLite + `MEMORY.md` across redeploys.
 
 ---
 

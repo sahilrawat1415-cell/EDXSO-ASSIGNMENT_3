@@ -13,9 +13,13 @@ import { NextResponse, type NextRequest } from "next/server";
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 
 function allowedHosts(): Set<string> {
-  const extra = (process.env.OPENCREWBOT_ALLOWED_HOSTS ?? "")
-    .split(",")
-    .map((h) => h.trim().toLowerCase())
+  const autoCloudHosts = [
+    process.env.RENDER_EXTERNAL_HOSTNAME,
+    process.env.RAILWAY_PUBLIC_DOMAIN,
+    process.env.SPACE_HOST,
+  ];
+  const extra = [...(process.env.OPENCREWBOT_ALLOWED_HOSTS ?? "").split(","), ...autoCloudHosts]
+    .map((h) => (h ?? "").trim().toLowerCase())
     .filter(Boolean);
   return new Set([...LOCAL_HOSTS, ...extra]);
 }
@@ -26,11 +30,50 @@ function hostname(hostHeader: string | null): string {
   return hostHeader.startsWith("[") ? hostHeader.slice(0, hostHeader.indexOf("]") + 1) : hostHeader.split(":")[0];
 }
 
+function unauthorized() {
+  return new NextResponse("Authentication required.", {
+    status: 401,
+    headers: { "WWW-Authenticate": 'Basic realm="OpenCrewBot 2.0"' },
+  });
+}
+
+function authorizedBasicAuth(request: NextRequest, password: string): boolean {
+  const header = request.headers.get("authorization") ?? "";
+  if (!header.startsWith("Basic ")) return false;
+  try {
+    const decoded = atob(header.slice("Basic ".length));
+    const idx = decoded.indexOf(":");
+    const provided = idx >= 0 ? decoded.slice(idx + 1) : decoded;
+    return provided === password;
+  } catch {
+    return false;
+  }
+}
+
 const forbidden = (why: string) => NextResponse.json({ error: `Blocked: ${why}` }, { status: 403 });
 
 export function proxy(request: NextRequest) {
+  const path = request.nextUrl.pathname;
+  if (path === "/api/health") {
+    return NextResponse.next();
+  }
+
+  const authPassword = process.env.OPENCREWBOT_AUTH_PASSWORD?.trim();
+  if (authPassword && !authorizedBasicAuth(request, authPassword)) {
+    return unauthorized();
+  }
+
+  if (!path.startsWith("/api/")) {
+    return NextResponse.next();
+  }
+
   const host = request.headers.get("host");
-  if (!allowedHosts().has(hostname(host).toLowerCase())) {
+  const trustProxy = Boolean(process.env.RENDER || process.env.RAILWAY_ENVIRONMENT || process.env.SPACE_ID);
+  const forwardedHost = trustProxy ? request.headers.get("x-forwarded-host") : null;
+  const hostOk =
+    allowedHosts().has(hostname(host).toLowerCase()) ||
+    Boolean(forwardedHost && allowedHosts().has(hostname(forwardedHost).toLowerCase()));
+  if (!hostOk) {
     return forbidden("OpenCrewBot only answers on localhost. Set OPENCREWBOT_ALLOWED_HOSTS to serve it on another host name.");
   }
 
@@ -47,12 +90,12 @@ export function proxy(request: NextRequest) {
     } catch {
       return forbidden("bad origin.");
     }
-    if (originHost !== host) return forbidden("cross-origin request.");
+    if (originHost !== host && originHost !== forwardedHost) return forbidden("cross-origin request.");
   }
 
   return NextResponse.next();
 }
 
 export const config = {
-  matcher: "/api/:path*",
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon.svg|apple-icon).*)"],
 };
