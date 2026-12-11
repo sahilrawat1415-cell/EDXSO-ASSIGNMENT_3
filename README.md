@@ -1,13 +1,3 @@
----
-title: OpenCrewBot 2.0
-emoji: 🤖
-colorFrom: indigo
-colorTo: green
-sdk: docker
-app_port: 7860
-short_description: Autonomous multi-agent AI workforce on Next.js & Mastra
----
-
 # OpenCrewBot 2.0 — Autonomous AI Workforce
 
 > Extended from the MIT-licensed [Studio1-OSS/OpenCrewBot](https://github.com/Studio1-OSS/OpenCrewBot) repository into an intelligent autonomous AI workforce operating system built on **Next.js 16**, **Mastra**, and **SQLite (libSQL)**.
@@ -59,17 +49,14 @@ pnpm test
 pnpm build
 ```
 
-### Hosting / Deployment Notes (Hugging Face Spaces & Docker)
-Because OpenCrewBot uses local **SQLite (`libSQL`)**, disk-backed `MEMORY.md` files, long-lived **SSE streams**, and an in-process **cron scheduler**, deploy it to a persistent Docker container host (not stateless serverless platforms like Vercel):
+### Hosting / Deployment Notes (Prebuilt Docker Image for Render / Koyeb)
+Because OpenCrewBot uses local **SQLite (`libSQL`)**, disk-backed `MEMORY.md` files, long-lived **SSE streams**, and an in-process **cron scheduler**, deploy it to a persistent container host rather than stateless serverless platforms like Vercel.
 
-#### Option 1 — Hugging Face Spaces (`sdk: docker`, 16 GB RAM, Port `7860`)
-1. Create a Space on [Hugging Face New Space](https://huggingface.co/new-space) choosing **Docker → Blank** (this repository's `README.md` already includes the required YAML metadata header and non-root `UID 1000` [`Dockerfile`](Dockerfile) listening on `0.0.0.0:7860`).
-2. Push this repository to your Space remote (`git remote add hf https://huggingface.co/spaces/<your-user>/<your-space> && git push hf main`) or sync via GitHub Actions.
-3. Under **Space Settings → Variables and secrets**, add `GOOGLE_API_KEY` and/or `GROQ_API_KEY`, optional `TAVILY_API_KEY`, and optional `OPENCREWBOT_AUTH_PASSWORD`. *(If `OPENCREWBOT_AUTH_PASSWORD` is set, open the direct `https://<user>-<space>.hf.space` URL rather than the embedded iframe so the browser shows the HTTP Basic Auth prompt.)*
-4. `src/proxy.ts` automatically trusts `SPACE_ID`, allowlists `SPACE_HOST`, and parses comma-separated `X-Forwarded-Host` headers behind Hugging Face's reverse proxy.
-
-#### Option 2 — Render / Generic Docker
-[`render.yaml`](render.yaml) is kept as an optional Blueprint template (`healthCheckPath: /api/health`, `$PORT` auto-detected by Next.js). Note that Render Free's 8 GB build limit / 512 MB runtime limit can fail during Next.js 16 Turbopack builds; building via CI/GHCR or using Hugging Face Spaces (16 GB RAM) avoids build OOMs.
+1. **GitHub Actions → GHCR → Render Free (`runtime: image`, avoids Render's 8 GB `next build` OOM):**
+   - [`.github/workflows/docker.yml`](.github/workflows/docker.yml) builds [`Dockerfile`](Dockerfile) on GitHub Actions (`ubuntu-latest`) and publishes `ghcr.io/sahilrawat1415-cell/edxso-assignment_3:latest`.
+   - [`render.yaml`](render.yaml) uses `runtime: image` pointing to that prebuilt GHCR image (`healthCheckPath: /api/health`, `PORT=10000`, env prompts for `GOOGLE_API_KEY`, `GROQ_API_KEY`, `TAVILY_API_KEY`, and optional `OPENCREWBOT_AUTH_PASSWORD`), so Render skips `next build` completely and starts immediately on the Free plan.
+   - Alternative: Deploy the same `ghcr.io/sahilrawat1415-cell/edxso-assignment_3:latest` image on **Koyeb** (Free Hobby, `512 MB RAM`) or **Hugging Face Spaces** (PRO account with Docker SDK).
+2. `src/proxy.ts` automatically trusts `RENDER`, `RAILWAY_ENVIRONMENT`, and `SPACE_ID` reverse proxies, allowlists `RENDER_EXTERNAL_HOSTNAME` / `RAILWAY_PUBLIC_DOMAIN` / `SPACE_HOST`, and adds HTTP Basic Auth whenever `OPENCREWBOT_AUTH_PASSWORD` is set.
 
 ---
 
