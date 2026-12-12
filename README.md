@@ -2,7 +2,7 @@
 
 > Extended from the MIT-licensed [Studio1-OSS/OpenCrewBot](https://github.com/Studio1-OSS/OpenCrewBot) repository into an intelligent autonomous AI workforce operating system built on **Next.js 16**, **Mastra**, and **SQLite (`libSQL`)**.
 
-- **Full Recorded Walkthrough (6+ min):** [`docs/OpenCrewBot_2.0_Demo.mp4`](docs/OpenCrewBot_2.0_Demo.mp4) *(download/play directly from the repo; earlier preview also on [Google Drive](https://drive.google.com/file/d/1rufB7Heim8t4NW0JXa2DxIFppNHPU5H3/view?usp=sharing))*
+- **Recorded Walkthrough Video (Google Drive):** https://drive.google.com/file/d/1rufB7Heim8t4NW0JXa2DxIFppNHPU5H3/view?usp=sharing *(update with your latest 6m50s Drive link when uploaded)*
 - **GitHub Repository:** https://github.com/sahilrawat1415-cell/EDXSO-ASSIGNMENT_3
 
 ---
@@ -150,5 +150,5 @@ OpenCrewBot 2.0 works out of the box for **any business prompt or uploaded `.csv
 ## Documentation & Attribution
 - [System Architecture](docs/ARCHITECTURE.md)
 - [Feature Audit, Live vs. Mock Matrix & Cost Breakdown](docs/FEATURE_AUDIT.md)
-- [Recorded Walkthrough Video (`docs/OpenCrewBot_2.0_Demo.mp4`)](docs/OpenCrewBot_2.0_Demo.mp4)
+- [Recorded Demo Video (Google Drive)](https://drive.google.com/file/d/1rufB7Heim8t4NW0JXa2DxIFppNHPU5H3/view?usp=sharing)
 - [MIT License](LICENSE) (`Copyright (c) 2026 Studio1HQ` — preserved with OpenCrewBot 2.0 extensions for EDXSO AI Engineer Intern Assignment 3).
